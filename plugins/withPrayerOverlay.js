@@ -255,7 +255,7 @@ function addExtensionTarget(project, ext, bundleId) {
         IPHONEOS_DEPLOYMENT_TARGET: '16.0',
         TARGETED_DEVICE_FAMILY: '"1,2"',
         CURRENT_PROJECT_VERSION: '1',
-        MARKETING_VERSION: '1.0',
+        MARKETING_VERSION: '1.0.0',
         GENERATE_INFOPLIST_FILE: 'NO',
         SWIFT_EMIT_LOC_STRINGS: 'YES',
         SWIFT_OPTIMIZATION_LEVEL: '"-Onone"',
@@ -444,12 +444,14 @@ function getExtensionInfoPlist(ext) {
     <string>${ext.name}</string>
     <key>CFBundleName</key>
     <string>$(PRODUCT_NAME)</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
     <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>CFBundleShortVersionString</key>
-    <string>$(MARKETING_VERSION)</string>
+    <string>1.0.0</string>
     <key>CFBundlePackageType</key>
     <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
     <key>CFBundleInfoDictionaryVersion</key>
