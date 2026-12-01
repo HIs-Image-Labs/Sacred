@@ -15,6 +15,26 @@ export interface BlockedApp {
   isBlocked: boolean;
 }
 
+/**
+ * Summary of the apps, categories and websites the user chose to have paused.
+ *
+ * iOS never reveals which apps these are: FamilyControls hands back opaque
+ * tokens that only the app's own extensions can resolve. Counts are therefore
+ * the most the UI can show, and the tokens themselves stay inside the native
+ * layer's App Group storage.
+ */
+export interface BlockedAppSelection {
+  applicationCount: number;
+  categoryCount: number;
+  webDomainCount: number;
+  hasSelection: boolean;
+}
+
+/** A selection summary plus whether the user dismissed the picker. */
+export interface BlockedAppSelectionResult extends BlockedAppSelection {
+  cancelled: boolean;
+}
+
 export interface PrayerSession {
   id: string;
   startedAt: Date;

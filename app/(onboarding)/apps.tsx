@@ -1,8 +1,17 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Image } from 'react-native';
+import React from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  ActivityIndicator,
+  Platform,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -10,110 +19,128 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Button } from '@/components/ui/Button';
 import { colors } from '@/constants/colors';
-import { blockedApps } from '@/constants/prayers';
-import { useAppStore } from '@/store/useAppStore';
+import { useAppSelection } from '@/hooks/useAppSelection';
 
 const AnimatedTouchable = Animated.createAnimatedComponent(TouchableOpacity);
 
-interface AppCardProps {
-  app: typeof blockedApps[0];
-  isSelected: boolean;
-  onToggle: () => void;
-}
+/**
+ * Onboarding step where the user picks which apps Sacred pauses.
+ *
+ * This used to show a hand-written grid of brand tiles (Instagram, TikTok…)
+ * whose ids were stored but could never shield anything: iOS does not allow an
+ * app to block another app by bundle id. The only route is Apple's own
+ * FamilyActivityPicker, which runs out-of-process and returns opaque tokens,
+ * so the choosing happens in a system sheet rather than in this screen.
+ */
+export default function AppsScreen() {
+  const router = useRouter();
+  const { selection, label, isBusy, isSupported, support, openPicker } =
+    useAppSelection();
 
-function AppCard({ app, isSelected, onToggle }: AppCardProps) {
   const scale = useSharedValue(1);
-  
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
-  
-  const handlePressIn = () => {
-    scale.value = withSpring(0.95, { damping: 15 });
-  };
-  
-  const handlePressOut = () => {
-    scale.value = withSpring(1, { damping: 15 });
-  };
-  
-  return (
-    <AnimatedTouchable
-      style={[styles.appCard, animatedStyle, isSelected && styles.appCardSelected]}
-      onPress={onToggle}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
-      activeOpacity={1}
-    >
-      <LinearGradient
-        colors={app.gradient}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.appGradient}
-      >
-        {app.iconUri ? (
-          <Image
-            source={{ uri: app.iconUri }}
-            style={styles.appIconImage}
-            resizeMode="contain"
-          />
-        ) : (
-          <Text style={styles.appIcon}>{app.icon}</Text>
-        )}
-        <Text style={styles.appName}>{app.name}</Text>
 
-        {isSelected && (
-          <View style={styles.checkBadge}>
-            <Text style={styles.checkText}>✓</Text>
-          </View>
-        )}
-      </LinearGradient>
-    </AnimatedTouchable>
-  );
-}
-
-export default function AppsScreen() {
-  const router = useRouter();
-  const setSelectedApps = useAppStore((state) => state.setSelectedApps);
-  const [selected, setSelected] = useState<string[]>(['instagram', 'tiktok', 'reddit']);
-  
-  const toggleApp = (appId: string) => {
-    setSelected((prev) =>
-      prev.includes(appId)
-        ? prev.filter((id) => id !== appId)
-        : [...prev, appId]
-    );
-  };
-  
   const handleContinue = () => {
-    setSelectedApps(selected);
     router.push('/(onboarding)/frequency');
   };
-  
+
+  const unavailableNote =
+    support === 'unsupported-platform'
+      ? 'App pausing uses Apple Screen Time and is only available on iPhone and iPad.'
+      : 'App pausing needs a full build of Sacred — it is unavailable in Expo Go and on the Simulator.';
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
         <Text style={styles.title}>Which apps distract you?</Text>
-        <Text style={styles.subtitle}>Sacred will pause before these open</Text>
-        
-        <View style={styles.grid}>
-          {blockedApps.map((app) => (
-            <AppCard
-              key={app.id}
-              app={app}
-              isSelected={selected.includes(app.id)}
-              onToggle={() => toggleApp(app.id)}
+        <Text style={styles.subtitle}>Sacred will pause these during prayer</Text>
+
+        <AnimatedTouchable
+          style={[styles.pickerCard, animatedStyle]}
+          onPress={() => void openPicker()}
+          onPressIn={() => {
+            scale.value = withSpring(0.97, { damping: 15 });
+          }}
+          onPressOut={() => {
+            scale.value = withSpring(1, { damping: 15 });
+          }}
+          activeOpacity={1}
+          disabled={isBusy}
+          accessibilityRole="button"
+          accessibilityLabel="Choose apps to pause"
+        >
+          <LinearGradient
+            colors={colors.gradients.teal}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.pickerGradient}
+          >
+            {isBusy ? (
+              <ActivityIndicator color="#ffffff" size="large" />
+            ) : (
+              <Ionicons name="apps" size={44} color="#ffffff" />
+            )}
+            <Text style={styles.pickerTitle}>
+              {selection.hasSelection ? 'Edit your list' : 'Choose apps'}
+            </Text>
+            <Text style={styles.pickerSubtitle}>
+              {selection.hasSelection
+                ? label
+                : 'Pick apps, categories or websites'}
+            </Text>
+          </LinearGradient>
+        </AnimatedTouchable>
+
+        {selection.hasSelection && (
+          <View style={styles.selectedRow}>
+            <Ionicons
+              name="checkmark-circle"
+              size={18}
+              color={colors.accent.teal}
             />
-          ))}
+            <Text style={styles.selectedText}>
+              {label} will be paused during prayer
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.infoCard}>
+          <Ionicons
+            name="lock-closed-outline"
+            size={18}
+            color={colors.text.secondary}
+          />
+          <Text style={styles.infoText}>
+            Apple keeps your choice private. Sacred is told how many apps you
+            picked, never which ones.
+          </Text>
         </View>
+
+        {!isSupported && (
+          <View style={styles.warningCard}>
+            <Ionicons
+              name="information-circle-outline"
+              size={18}
+              color={colors.accent.amber}
+            />
+            <Text style={styles.warningText}>{unavailableNote}</Text>
+          </View>
+        )}
       </ScrollView>
-      
+
       <View style={styles.footer}>
         <Button
-          title="Continue"
+          title={selection.hasSelection ? 'Continue' : 'Skip for now'}
           onPress={handleContinue}
           gradient={colors.gradients.teal}
-          disabled={selected.length === 0}
         />
+        {!selection.hasSelection && Platform.OS === 'ios' && (
+          <Text style={styles.footerNote}>
+            Without a list, Sacred pauses every app during prayer.
+          </Text>
+        )}
       </View>
     </SafeAreaView>
   );
@@ -140,59 +167,66 @@ const styles = StyleSheet.create({
     color: colors.text.secondary,
     marginBottom: 32,
   },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 16,
-    paddingBottom: 100,
-  },
-  appCard: {
-    width: '47%',
-    aspectRatio: 1,
-    borderRadius: 20,
+  pickerCard: {
+    borderRadius: 24,
     overflow: 'hidden',
-    borderWidth: 2,
-    borderColor: 'transparent',
   },
-  appCardSelected: {
-    borderColor: colors.accent.teal,
-  },
-  appGradient: {
-    flex: 1,
+  pickerGradient: {
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
+    paddingVertical: 44,
+    paddingHorizontal: 24,
+    gap: 10,
   },
-  appIcon: {
-    fontSize: 40,
-    marginBottom: 8,
-  },
-  appIconImage: {
-    width: 64,
-    height: 64,
-    marginBottom: 8,
-    borderRadius: 12,
-  },
-  appName: {
-    fontSize: 16,
-    fontWeight: '600',
+  pickerTitle: {
+    fontSize: 20,
+    fontWeight: '700',
     color: '#ffffff',
   },
-  checkBadge: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: colors.accent.teal,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkText: {
-    color: '#ffffff',
+  pickerSubtitle: {
     fontSize: 14,
-    fontWeight: 'bold',
+    color: 'rgba(255,255,255,0.85)',
+    textAlign: 'center',
+  },
+  selectedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 20,
+  },
+  selectedText: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.text.primary,
+  },
+  infoCard: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 24,
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+  },
+  infoText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.text.secondary,
+  },
+  warningCard: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+    marginBottom: 100,
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+  },
+  warningText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.text.secondary,
   },
   footer: {
     position: 'absolute',
@@ -202,5 +236,11 @@ const styles = StyleSheet.create({
     padding: 24,
     paddingBottom: 48,
     backgroundColor: colors.background,
+  },
+  footerNote: {
+    marginTop: 12,
+    fontSize: 12,
+    textAlign: 'center',
+    color: colors.text.tertiary,
   },
 });

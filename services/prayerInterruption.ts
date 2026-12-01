@@ -1,5 +1,9 @@
 import { Platform } from 'react-native';
-import { PrayerScheduleItem } from '@/types';
+import {
+    BlockedAppSelection,
+    BlockedAppSelectionResult,
+    PrayerScheduleItem,
+} from '@/types';
 
 // Android native overlay
 import {
@@ -19,6 +23,9 @@ import {
     checkScreenTimeAuthorization,
     requestScreenTimeAuthorization,
     selectAppsToBlock,
+    getBlockedAppSelection,
+    clearBlockedAppSelection,
+    EMPTY_APP_SELECTION,
     applyShield,
     removeShield,
     setShieldActive,
@@ -26,6 +33,7 @@ import {
     schedulePrayerShields as scheduleIOSPrayerShields,
     stopPrayerMonitoring as stopIOSMonitoring,
     initializeIOSScreenTime,
+    isScreenTimeAvailable,
 } from './iosScreenTime';
 
 /**
@@ -145,15 +153,27 @@ export async function initializePrayerInterruption(
         prayers: prayerSchedule.length,
     });
 
-    // Check permission first
+    // Automatic app blocking needs an OS-level grant (Screen Time on iOS, the
+    // overlay permission on Android). Not having it is an expected state, not a
+    // failure: prayer reminders still work, only the blocking does not.
+    if (Platform.OS === 'ios' && !isScreenTimeAvailable()) {
+        console.warn(
+            '⚠️ App blocking unavailable in this build — prayer reminders still work'
+        );
+        return false;
+    }
+
     const hasPermission = await checkPrayerPermission();
 
     if (!hasPermission) {
-        console.warn('⚠️ Prayer permission not granted. Requesting...');
+        console.log('ℹ️ Prayer interruption permission not granted yet. Requesting...');
         const granted = await requestPrayerPermission();
 
         if (!granted) {
-            console.error('❌ Prayer permission denied');
+            console.warn(
+                '⚠️ Prayer interruption permission not granted — apps will not be ' +
+                'blocked during prayer. Prayer reminders are unaffected.'
+            );
             return false;
         }
     }
@@ -169,14 +189,34 @@ export async function initializePrayerInterruption(
 }
 
 /**
- * iOS only: Select apps to block
+ * iOS only: open the system app picker so the user can choose what gets paused.
  */
-export async function selectBlockedApps(): Promise<boolean> {
+export async function selectBlockedApps(): Promise<BlockedAppSelectionResult> {
     if (Platform.OS === 'ios') {
         return await selectAppsToBlock();
     }
     console.warn('selectBlockedApps is iOS-only');
-    return false;
+    return { ...EMPTY_APP_SELECTION, cancelled: true };
+}
+
+/**
+ * iOS only: read the stored app selection without showing the picker.
+ */
+export async function getBlockedApps(): Promise<BlockedAppSelection> {
+    if (Platform.OS === 'ios') {
+        return await getBlockedAppSelection();
+    }
+    return EMPTY_APP_SELECTION;
+}
+
+/**
+ * iOS only: forget the stored app selection.
+ */
+export async function clearBlockedApps(): Promise<BlockedAppSelection> {
+    if (Platform.OS === 'ios') {
+        return await clearBlockedAppSelection();
+    }
+    return EMPTY_APP_SELECTION;
 }
 
 /**
@@ -228,13 +268,19 @@ export async function setAppPrayerSessionActive(active: boolean): Promise<boolea
  * Get platform-specific info
  */
 export function getPrayerInterruptionInfo() {
+    const available =
+        Platform.OS === 'android' ||
+        (Platform.OS === 'ios' && isScreenTimeAvailable());
+
     return {
         platform: Platform.OS,
-        supportsAutoInterruption: true,
+        // Reflects whether the native module is actually present in this
+        // binary, rather than always claiming support.
+        supportsAutoInterruption: available,
         method: Platform.OS === 'android'
             ? 'Native Overlay Service'
             : Platform.OS === 'ios'
-                ? 'Screen Time API'
+                ? available ? 'Screen Time API' : 'Screen Time API (unavailable in this build)'
                 : 'Not Supported',
         requiresPermission: true,
     };

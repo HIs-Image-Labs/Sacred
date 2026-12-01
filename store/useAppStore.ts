@@ -1,8 +1,8 @@
 import { create } from 'zustand';
-import { BlockedApp, PrayerSession, UserSettings, UserStats, Scripture, ScriptureReflection } from '@/types';
+import { BlockedApp, BlockedAppSelection, PrayerSession, UserSettings, UserStats, Scripture, ScriptureReflection } from '@/types';
+import { EMPTY_APP_SELECTION, getBlockedAppSelection } from '@/services/iosScreenTime';
 import { blockedApps as defaultApps, scriptures } from '@/constants/prayers';
 import { getPrayerSchedule } from '@/lib/database';
-import { syncPrayerScheduleItems } from '@/services/notificationService';
 
 interface AppState {
   // Onboarding
@@ -11,6 +11,12 @@ interface AppState {
   // Settings
   settings: UserSettings;
   blockedApps: BlockedApp[];
+
+  /**
+   * What the user picked in the iOS system app picker. Counts only — iOS never
+   * tells the app which apps these are, so there is nothing else to hold.
+   */
+  appSelection: BlockedAppSelection;
 
   // Stats
   stats: UserStats;
@@ -32,6 +38,8 @@ interface AppState {
   updateSettings: (settings: Partial<UserSettings>) => void;
   toggleBlockedApp: (appId: string) => void;
   setSelectedApps: (appIds: string[]) => void;
+  setAppSelection: (selection: BlockedAppSelection) => void;
+  refreshAppSelection: () => Promise<BlockedAppSelection>;
   startPrayer: (triggeredBy?: string) => void;
   completePrayer: () => void;
   triggerIntercept: (app: BlockedApp) => void;
@@ -124,6 +132,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isOnboarded: false,
   settings: initialSettings,
   blockedApps: initialBlockedApps,
+  appSelection: EMPTY_APP_SELECTION,
   stats: initialStats,
   todaysPrayers: initialTodaysPrayers,
   currentPrayer: null,
@@ -154,6 +163,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       isBlocked: appIds.includes(app.id)
     }))
   })),
+
+  setAppSelection: (selection) => set({ appSelection: selection }),
+
+  /**
+   * Re-reads the selection from the native layer. The native App Group is the
+   * source of truth — the user can also change the selection from the picker
+   * while a different screen is mounted, so screens pull rather than assume.
+   */
+  refreshAppSelection: async () => {
+    const selection = await getBlockedAppSelection();
+    set({ appSelection: selection });
+    return selection;
+  },
 
   startPrayer: (triggeredBy) => {
     const newPrayer: PrayerSession = {
@@ -391,6 +413,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     isOnboarded: false,
     settings: initialSettings,
     blockedApps: initialBlockedApps,
+    appSelection: EMPTY_APP_SELECTION,
     stats: initialStats,
     todaysPrayers: initialTodaysPrayers,
     currentPrayer: null,
@@ -414,9 +437,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
       }));
 
-      // Sync with notification system
-      await syncPrayerScheduleItems(schedule);
-      console.log('Prayer schedule loaded and synced with notifications');
+      // Notification scheduling is not done here: setting prayerSchedule above
+      // re-runs the sync effect in app/_layout.tsx, which owns scheduling and
+      // gates it on notification permission. Syncing here as well ran the whole
+      // cancel-then-schedule pass a second time on every load.
+      console.log('Prayer schedule loaded');
     } catch (error) {
       console.error('Error loading prayer schedule:', error);
       // Keep using local settings on error

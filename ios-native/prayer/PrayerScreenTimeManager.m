@@ -11,11 +11,26 @@ RCT_EXTERN_METHOD(checkScreenTimeAuthorization:(RCTPromiseResolveBlock)resolve
 RCT_EXTERN_METHOD(selectAppsToBlock:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(getBlockedAppSelection:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(clearBlockedAppSelection:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(applyShield:(NSArray *)appTokens
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
-RCT_EXTERN_METHOD(removeShield:(RCTPromiseResolveBlock)resolve
+RCT_EXTERN_METHOD(setShieldActive:(NSString *)scheduleId
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(removeShield:(NSString *)scheduleId
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(setPrayerSessionActive:(BOOL)active
+                  resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(schedulePrayerShields:(NSArray *)prayerSchedule

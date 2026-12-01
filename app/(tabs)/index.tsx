@@ -17,7 +17,7 @@ import { blockedApps } from '@/constants/prayers';
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { stats, todaysPrayers, settings, triggerIntercept, updateSettings } = useAppStore();
+  const { stats, todaysPrayers, settings, dismissIntercept, updateSettings } = useAppStore();
   const { showLockScreen } = usePrayerStore();
   const [showQuickSchedule, setShowQuickSchedule] = useState(false);
 
@@ -37,10 +37,10 @@ export default function HomeScreen() {
   };
 
   const handlePrayNow = () => {
-    const instagram = blockedApps.find(a => a.id === 'instagram');
-    if (instagram) {
-      triggerIntercept({ ...instagram, isBlocked: true });
-    }
+    // Tapping "Pray Now" is a prayer the user chose to start, so nothing
+    // intercepted them. This used to fake an Instagram intercept, which made
+    // the modal claim an app had been blocked when none had.
+    dismissIntercept();
     router.push('/(modals)/intercept');
   };
 
