@@ -74,13 +74,13 @@ This was the breakthrough that made true iOS blocking possible!
 15. `copy-ios-native-files.js` - iOS files
 
 ### Documentation (7 files, ~2,500 lines)
-16. `IOS_SCREEN_TIME_GUIDE.md` - Complete iOS guide (600 lines)
-17. `NATIVE_PRAYER_SETUP.md` - Android guide
-18. `IMPLEMENTATION_COMPLETE.md` - Summary
-19. `QUICK_START.md` - Quick reference
-20. `PRAYSCREEN_APPROACH.md` - Technical details
-21. `PRAYER_SCHEDULE_INTEGRATION.md` - Database integration
-22. `APP_INTERRUPTION_GUIDE.md` - Interruption details
+16. `../platform/ios-screen-time.md` - Complete iOS guide (600 lines)
+17. `../platform/android-prayer-overlay.md` - Android guide
+18. `../archive/implementation-complete.md` - Summary
+19. `../getting-started.md` - Quick reference
+20. `../archive/prayscreen-approach.md` - Technical details
+21. `../features/prayer-schedule.md` - Database integration
+22. `../features/app-interruption.md` - Interruption details
 
 ## How to Build
 
@@ -105,7 +105,7 @@ npx expo run:ios
 3. Wait 1-2 weeks for approval
 4. Add entitlement to provisioning profile
 
-See `IOS_SCREEN_TIME_GUIDE.md` for complete instructions.
+See `../platform/ios-screen-time.md` for complete instructions.
 
 ## How It Works
 
@@ -212,10 +212,10 @@ After 15 min: Shield auto-removes
 ## Support
 
 ### Documentation
-- Quick start: `QUICK_START.md`
-- iOS guide: `IOS_SCREEN_TIME_GUIDE.md`
-- Android guide: `NATIVE_PRAYER_SETUP.md`
-- Full summary: `IMPLEMENTATION_COMPLETE.md`
+- Quick start: `../getting-started.md`
+- iOS guide: `../platform/ios-screen-time.md`
+- Android guide: `../platform/android-prayer-overlay.md`
+- Full summary: `../archive/implementation-complete.md`
 
 ### Troubleshooting
 

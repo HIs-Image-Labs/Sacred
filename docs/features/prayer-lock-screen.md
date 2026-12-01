@@ -276,7 +276,7 @@ Edit `app/prayer-session.tsx` and add new modes to the `mode` state.
 
 ## Next Steps
 
-1. Add database migration (see SUPABASE_DATABASE_SETUP.md)
+1. Add database migration (see ../setup/supabase-database.md)
 2. Test on physical device for notifications
 3. Customize prayer modes and content
 4. Add grace days logic

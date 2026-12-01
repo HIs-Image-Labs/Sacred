@@ -329,7 +329,7 @@ See also:
 - [types/index.ts](types/index.ts:31-38) - PrayerScheduleItem interface
 - [app/(tabs)/index.tsx](app/(tabs)/index.tsx:136-152) - Test Lock button
 - [components/home/NextPrayer.tsx](components/home/NextPrayer.tsx) - Shows next scheduled prayer
-- [supabase/migrations/README.md](supabase/migrations/README.md) - Migration instructions
+- [supabase/migrations/README.md](../../supabase/migrations/README.md) - Migration instructions
 
 ---
 

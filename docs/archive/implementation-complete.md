@@ -115,15 +115,15 @@ After duration: Shield auto-removes
 15. **scripts/copy-ios-native-files.js** - Copy iOS files
 
 ### Documentation (1,850 lines)
-16. **IOS_SCREEN_TIME_GUIDE.md** (600 lines)
+16. **../platform/ios-screen-time.md** (600 lines)
    - Complete iOS Screen Time setup
    - Apple entitlement process
    - API reference
    - Troubleshooting
 
-17. **NATIVE_PRAYER_SETUP.md** (Updated for Android)
-18. **QUICK_START.md** (Updated for both platforms)
-19. **PRAYSCREEN_APPROACH.md** (Existing)
+17. **../platform/android-prayer-overlay.md** (Updated for Android)
+18. **../getting-started.md** (Updated for both platforms)
+19. **../archive/prayscreen-approach.md** (Existing)
 
 ## Key Technologies Used
 
@@ -299,9 +299,9 @@ iOS:
 ## Next Steps
 
 ### For Developers
-1. Follow [QUICK_START.md](QUICK_START.md) to build
-2. Read [IOS_SCREEN_TIME_GUIDE.md](IOS_SCREEN_TIME_GUIDE.md) for iOS setup
-3. Read [NATIVE_PRAYER_SETUP.md](NATIVE_PRAYER_SETUP.md) for Android details
+1. Follow [../getting-started.md](../getting-started.md) to build
+2. Read [../platform/ios-screen-time.md](../platform/ios-screen-time.md) for iOS setup
+3. Read [../platform/android-prayer-overlay.md](../platform/android-prayer-overlay.md) for Android details
 4. Test on both platforms
 5. Submit to App Store / Play Store
 
