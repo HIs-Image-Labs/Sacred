@@ -32,12 +32,11 @@ All project documentation lives here. Start with
 | [features/prayer-lock-screen.md](features/prayer-lock-screen.md) | The prayer lock screen: scheduling, triggering, customisation |
 | [features/prayer-schedule.md](features/prayer-schedule.md) | Prayer schedule feature wired to Supabase and notifications |
 
-## Design and planning
+## Design
 
 | Doc | What it covers |
 | --- | --- |
 | [design-system.md](design-system.md) | Colour, type, spacing, radius, icon and component specs |
-| [roadmap.md](roadmap.md) | Approved feature expansion plan — phases, data model, constraints |
 
 ## Reference
 
