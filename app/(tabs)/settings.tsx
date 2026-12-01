@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useAppSelection } from '@/hooks/useAppSelection';
 
 interface SettingsRowProps {
   iconName: string;
@@ -36,10 +37,13 @@ function SettingsRow({ iconName, label, value, isPremium, onPress }: SettingsRow
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { settings, blockedApps } = useAppStore();
+  const { settings } = useAppStore();
   const { signOut, user } = useAuthStore();
   const [isSigningOut, setIsSigningOut] = useState(false);
-  const blockedCount = blockedApps.filter(a => a.isBlocked).length;
+
+  // Reflects the real iOS Screen Time selection, not a local list of app ids.
+  const { label: appSelectionLabel, isBusy: isPickingApps, openPicker } =
+    useAppSelection();
 
   const getDurationLabel = (seconds: number) => `${seconds / 60} min`;
 
@@ -76,7 +80,8 @@ export default function SettingsScreen() {
             <SettingsRow
               iconName="apps-outline"
               label="Apps to Pause"
-              value={`${blockedCount} apps`}
+              value={isPickingApps ? 'Opening…' : appSelectionLabel}
+              onPress={() => void openPicker()}
             />
             <View style={styles.separator} />
             <SettingsRow

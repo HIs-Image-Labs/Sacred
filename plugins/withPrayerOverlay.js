@@ -122,18 +122,28 @@ function writeNativeModuleFiles(appDir, projectRoot) {
   const filesToCopy = [
     { src: 'PrayerScreenTimeManager.swift', dest: 'PrayerScreenTimeManager.swift' },
     { src: 'PrayerScreenTimeManager.m', dest: 'PrayerScreenTimeManager.m' },
+    { src: 'PrayerAppSelection.swift', dest: 'PrayerAppSelection.swift' },
   ];
 
   for (const file of filesToCopy) {
     const srcPath = path.join(srcDir, file.src);
     const destPath = path.join(appDir, file.dest);
-    if (fs.existsSync(srcPath)) {
-      fs.copyFileSync(srcPath, destPath);
-      console.log(`  ✅ Copied ${file.dest} to ${path.basename(appDir)}/`);
-    } else {
-      console.log(`  ⚠️  Source not found: ${srcPath}, generating...`);
-      fs.writeFileSync(destPath, getGeneratedSwiftContent(file.dest));
+
+    // ios-native/prayer/ is the single source of truth for the native module.
+    // Previously this fell back to an inline copy of the source embedded in
+    // this plugin, which silently drifted out of sync with the real module
+    // (it was missing setShieldActive / setPrayerSessionActive, so those JS
+    // calls failed at runtime). Fail loudly instead of shipping stale native
+    // code into the Xcode project.
+    if (!fs.existsSync(srcPath)) {
+      throw new Error(
+        `withPrayerOverlay: required native source missing: ${srcPath}\n` +
+          `The Screen Time native module cannot be built without it.`
+      );
     }
+
+    fs.copyFileSync(srcPath, destPath);
+    console.log(`  ✅ Copied ${file.dest} to ${path.basename(appDir)}/`);
   }
 }
 
@@ -172,6 +182,7 @@ function addNativeModuleToMainTarget(project, projectName) {
   const files = [
     { name: 'PrayerScreenTimeManager.swift', type: 'sourcecode.swift' },
     { name: 'PrayerScreenTimeManager.m', type: 'sourcecode.c.objc' },
+    { name: 'PrayerAppSelection.swift', type: 'sourcecode.swift' },
   ];
 
   const objects = project.hash.project.objects;
@@ -255,7 +266,7 @@ function addExtensionTarget(project, ext, bundleId) {
         IPHONEOS_DEPLOYMENT_TARGET: '16.0',
         TARGETED_DEVICE_FAMILY: '"1,2"',
         CURRENT_PROJECT_VERSION: '1',
-        MARKETING_VERSION: '1.0',
+        MARKETING_VERSION: '1.0.0',
         GENERATE_INFOPLIST_FILE: 'NO',
         SWIFT_EMIT_LOC_STRINGS: 'YES',
         SWIFT_OPTIMIZATION_LEVEL: '"-Onone"',
@@ -444,12 +455,14 @@ function getExtensionInfoPlist(ext) {
     <string>${ext.name}</string>
     <key>CFBundleName</key>
     <string>$(PRODUCT_NAME)</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
     <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>CFBundleShortVersionString</key>
-    <string>$(MARKETING_VERSION)</string>
+    <string>1.0.0</string>
     <key>CFBundlePackageType</key>
     <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -495,21 +508,12 @@ function getExtensionSwiftSource(extensionName) {
   }
 }
 
-function getGeneratedSwiftContent(fileName) {
-  if (fileName === 'PrayerScreenTimeManager.swift') {
-    return PRAYER_SCREEN_TIME_MANAGER_SWIFT;
-  }
-  if (fileName === 'PrayerScreenTimeManager.m') {
-    return PRAYER_SCREEN_TIME_MANAGER_M;
-  }
-  return '';
-}
-
 // =============================================================================
 // SWIFT SOURCE CODE
 // =============================================================================
 
-const DEVICE_ACTIVITY_MONITOR_SOURCE = `import DeviceActivity
+const DEVICE_ACTIVITY_MONITOR_SOURCE = `import Foundation
+import DeviceActivity
 import ManagedSettings
 import FamilyControls
 
@@ -523,14 +527,44 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
 
         NSLog("🕌 Prayer time started: \\(activity.rawValue)")
 
-        store.shield.applications = .all()
+        applyConfiguredShield()
 
         sharedDefaults?.set(true, forKey: "prayerActive")
         sharedDefaults?.set(activity.rawValue, forKey: "currentActivity")
         sharedDefaults?.set(Date().timeIntervalSince1970, forKey: "prayerStartTime")
         sharedDefaults?.synchronize()
 
-        NSLog("✅ Shield activated for all apps")
+        NSLog("✅ Shield activated")
+    }
+
+    /// Shields the apps, categories and sites the user picked in the system
+    /// app picker. The selection is written by the main app into the shared
+    /// App Group as an encoded FamilyActivitySelection; this extension runs in
+    /// its own process and can only reach it that way.
+    ///
+    /// Falls back to shielding everything when nothing has been picked yet, so
+    /// a prayer window is never silently a no-op.
+    private func applyConfiguredShield() {
+        guard let data = sharedDefaults?.data(forKey: "blocked_app_selection"),
+              let selection = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data),
+              !selection.applicationTokens.isEmpty
+                || !selection.categoryTokens.isEmpty
+                || !selection.webDomainTokens.isEmpty else {
+            NSLog("🛡 No app selection stored — shielding all apps")
+            store.shield.applications = nil
+            store.shield.applicationCategories = .all()
+            store.shield.webDomains = nil
+            store.shield.webDomainCategories = .all()
+            return
+        }
+
+        store.shield.applications =
+            selection.applicationTokens.isEmpty ? nil : selection.applicationTokens
+        store.shield.applicationCategories =
+            selection.categoryTokens.isEmpty ? nil : .specific(selection.categoryTokens)
+        store.shield.webDomains =
+            selection.webDomainTokens.isEmpty ? nil : selection.webDomainTokens
+        store.shield.webDomainCategories = nil
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
@@ -619,7 +653,8 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
 }
 `;
 
-const SHIELD_ACTION_SOURCE = `import ManagedSettings
+const SHIELD_ACTION_SOURCE = `import Foundation
+import ManagedSettings
 import ManagedSettingsUI
 
 class ShieldActionExtension: ShieldActionDelegate {
@@ -657,173 +692,6 @@ class ShieldActionExtension: ShieldActionDelegate {
         }
     }
 }
-`;
-
-const PRAYER_SCREEN_TIME_MANAGER_SWIFT = `import Foundation
-import FamilyControls
-import ManagedSettings
-import DeviceActivity
-import React
-
-@objc(PrayerScreenTimeManager)
-class PrayerScreenTimeManager: NSObject {
-
-    private let store = ManagedSettingsStore()
-    private let center = AuthorizationCenter.shared
-    private let sharedDefaults = UserDefaults(suiteName: "${APP_GROUP}")
-
-    @objc
-    func requestScreenTimeAuthorization(
-        _ resolve: @escaping RCTPromiseResolveBlock,
-        rejecter reject: @escaping RCTPromiseRejectBlock
-    ) {
-        Task {
-            do {
-                try await center.requestAuthorization(for: .individual)
-                resolve(true)
-            } catch {
-                reject("AUTH_ERROR", "Failed to authorize Screen Time", error)
-            }
-        }
-    }
-
-    @objc
-    func checkScreenTimeAuthorization(
-        _ resolve: @escaping RCTPromiseResolveBlock,
-        rejecter reject: @escaping RCTPromiseRejectBlock
-    ) {
-        switch center.authorizationStatus {
-        case .notDetermined: resolve("notDetermined")
-        case .denied: resolve("denied")
-        case .approved: resolve("approved")
-        @unknown default: resolve("unknown")
-        }
-    }
-
-    @objc
-    func selectAppsToBlock(
-        _ resolve: @escaping RCTPromiseResolveBlock,
-        rejecter reject: @escaping RCTPromiseRejectBlock
-    ) {
-        resolve(true)
-    }
-
-    @objc
-    func applyShield(
-        _ appTokens: [String],
-        resolver resolve: @escaping RCTPromiseResolveBlock,
-        rejecter reject: @escaping RCTPromiseRejectBlock
-    ) {
-        store.shield.applications = .all()
-        sharedDefaults?.set(true, forKey: "prayerActive")
-        sharedDefaults?.synchronize()
-        resolve(true)
-    }
-
-    @objc
-    func removeShield(
-        _ resolve: @escaping RCTPromiseResolveBlock,
-        rejecter reject: @escaping RCTPromiseRejectBlock
-    ) {
-        store.shield.applications = nil
-        store.shield.applicationCategories = nil
-        store.shield.webDomains = nil
-        sharedDefaults?.set(false, forKey: "prayerActive")
-        sharedDefaults?.synchronize()
-        resolve(true)
-    }
-
-    @objc
-    func schedulePrayerShields(
-        _ prayerSchedule: [[String: Any]],
-        resolver resolve: @escaping RCTPromiseResolveBlock,
-        rejecter reject: @escaping RCTPromiseRejectBlock
-    ) {
-        let deviceActivityCenter = DeviceActivityCenter()
-        deviceActivityCenter.stopMonitoring()
-
-        for prayer in prayerSchedule {
-            guard let prayerId = prayer["id"] as? String,
-                  let timeString = prayer["time"] as? String,
-                  let duration = prayer["duration"] as? Int,
-                  let enabled = prayer["enabled"] as? Bool,
-                  enabled else { continue }
-
-            let components = timeString.split(separator: ":")
-            guard components.count == 2,
-                  let hour = Int(components[0]),
-                  let minute = Int(components[1]) else { continue }
-
-            let endMinute = minute + duration
-            let endHour = hour + (endMinute / 60)
-            let endMin = endMinute % 60
-
-            let schedule = DeviceActivitySchedule(
-                intervalStart: DateComponents(hour: hour, minute: minute),
-                intervalEnd: DateComponents(hour: endHour % 24, minute: endMin),
-                repeats: true
-            )
-
-            let activityName = DeviceActivityName("prayer_\\(prayerId)")
-
-            do {
-                try deviceActivityCenter.startMonitoring(activityName, during: schedule)
-                NSLog("✅ Scheduled prayer shield: \\(prayerId) at \\(hour):\\(minute) for \\(duration)min")
-            } catch {
-                NSLog("❌ Failed to schedule prayer shield \\(prayerId): \\(error)")
-            }
-        }
-
-        resolve(true)
-    }
-
-    @objc
-    func stopAllPrayerMonitoring(
-        _ resolve: @escaping RCTPromiseResolveBlock,
-        rejecter reject: @escaping RCTPromiseRejectBlock
-    ) {
-        DeviceActivityCenter().stopMonitoring()
-        store.shield.applications = nil
-        sharedDefaults?.set(false, forKey: "prayerActive")
-        sharedDefaults?.synchronize()
-        resolve(true)
-    }
-
-    @objc
-    static func requiresMainQueueSetup() -> Bool {
-        return true
-    }
-}
-`;
-
-const PRAYER_SCREEN_TIME_MANAGER_M = `#import <React/RCTBridgeModule.h>
-
-@interface RCT_EXTERN_MODULE(PrayerScreenTimeManager, NSObject)
-
-RCT_EXTERN_METHOD(requestScreenTimeAuthorization:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-
-RCT_EXTERN_METHOD(checkScreenTimeAuthorization:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-
-RCT_EXTERN_METHOD(selectAppsToBlock:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-
-RCT_EXTERN_METHOD(applyShield:(NSArray *)appTokens
-                  resolver:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-
-RCT_EXTERN_METHOD(removeShield:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-
-RCT_EXTERN_METHOD(schedulePrayerShields:(NSArray *)prayerSchedule
-                  resolver:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-
-RCT_EXTERN_METHOD(stopAllPrayerMonitoring:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-
-@end
 `;
 
 // =============================================================================

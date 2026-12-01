@@ -24,7 +24,14 @@
 - (NSURL *)bundleURL
 {
 #if DEBUG
-  return [[RCTBundleURLProvider sharedSettings] jsBundleURLForBundleRoot:@".expo/.virtual-metro-entry"];
+  NSURL *bundleURL = [[RCTBundleURLProvider sharedSettings] jsBundleURLForBundleRoot:@".expo/.virtual-metro-entry"];
+  // RCTBundleURLProvider always appends :8081, but HTTPS tunnels (ngrok) serve on 443 — strip the port
+  if ([bundleURL.scheme isEqualToString:@"https"] && bundleURL.port != nil) {
+    NSURLComponents *components = [NSURLComponents componentsWithURL:bundleURL resolvingAgainstBaseURL:NO];
+    components.port = nil;
+    return components.URL;
+  }
+  return bundleURL;
 #else
   return [[NSBundle mainBundle] URLForResource:@"main" withExtension:@"jsbundle"];
 #endif

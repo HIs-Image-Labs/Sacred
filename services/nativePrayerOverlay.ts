@@ -43,24 +43,24 @@ const LINKING_ERROR =
 const PrayerOverlay: PrayerOverlayModule = NativeModules.PrayerOverlay
   ? NativeModules.PrayerOverlay
   : new Proxy(
-      {},
-      {
-        get() {
-          throw new Error(LINKING_ERROR);
-        },
-      }
-    );
+    {},
+    {
+      get() {
+        throw new Error(LINKING_ERROR);
+      },
+    }
+  );
 
 const PrayerScreenTime: PrayerScreenTimeModule = NativeModules.PrayerScreenTimeModule
   ? NativeModules.PrayerScreenTimeModule
   : new Proxy(
-      {},
-      {
-        get() {
-          throw new Error(LINKING_ERROR);
-        },
-      }
-    );
+    {},
+    {
+      get() {
+        throw new Error(LINKING_ERROR);
+      },
+    }
+  );
 
 // Create event emitter
 const prayerEventEmitter = Platform.OS === 'android'
@@ -191,7 +191,7 @@ export function addPrayerCompletedListener(
   callback: (scheduleId: string) => void
 ): () => void {
   if (!prayerEventEmitter) {
-    return () => {};
+    return () => { };
   }
 
   const subscription = prayerEventEmitter.addListener(
@@ -212,7 +212,7 @@ export function addPrayerDismissedListener(
   callback: (scheduleId: string) => void
 ): () => void {
   if (!prayerEventEmitter) {
-    return () => {};
+    return () => { };
   }
 
   const subscription = prayerEventEmitter.addListener(

@@ -1,10 +1,16 @@
 import { NativeModules, Platform } from 'react-native';
-import { PrayerScheduleItem } from '@/types';
+import {
+    BlockedAppSelection,
+    BlockedAppSelectionResult,
+    PrayerScheduleItem,
+} from '@/types';
 
 interface PrayerScreenTimeManager {
     requestScreenTimeAuthorization(): Promise<boolean>;
     checkScreenTimeAuthorization(): Promise<'notDetermined' | 'denied' | 'approved' | 'unknown'>;
-    selectAppsToBlock(): Promise<boolean>;
+    selectAppsToBlock(): Promise<BlockedAppSelectionResult>;
+    getBlockedAppSelection(): Promise<BlockedAppSelection>;
+    clearBlockedAppSelection(): Promise<BlockedAppSelection>;
     applyShield(appTokens: string[]): Promise<boolean>;
     // scheduleId-aware: marks schedule active in active_shields App Group dict
     setShieldActive(scheduleId: string): Promise<boolean>;
@@ -23,17 +29,50 @@ const LINKING_ERROR =
     '- You ran "expo prebuild"\n' +
     '- You are not using Expo Go\n';
 
-// Get the native module
-const ScreenTimeManager: PrayerScreenTimeManager = NativeModules.PrayerScreenTimeManager
-    ? NativeModules.PrayerScreenTimeManager
-    : new Proxy(
-        {},
-        {
-            get() {
-                throw new Error(LINKING_ERROR);
-            },
-        }
+const nativeModule: PrayerScreenTimeManager | undefined =
+    Platform.OS === 'ios' ? NativeModules.PrayerScreenTimeManager : undefined;
+
+/**
+ * Whether the Screen Time native module is present in this binary.
+ *
+ * Returns false on Android, in Expo Go, and in any development build that was
+ * compiled before the native module was added. Callers should treat a false
+ * result as "app blocking unavailable", not as an error: every exported
+ * function below degrades quietly instead of throwing, so a missing module
+ * cannot take down app startup.
+ */
+export function isScreenTimeAvailable(): boolean {
+    return !!nativeModule;
+}
+
+let warnedUnavailable = false;
+
+/**
+ * Logs the linking diagnostic once per session rather than on every call, so a
+ * build without the native module produces one actionable warning instead of a
+ * stream of identical errors.
+ */
+function warnUnavailableOnce(): void {
+    if (warnedUnavailable || Platform.OS !== 'ios') {
+        return;
+    }
+    warnedUnavailable = true;
+    console.warn(
+        '⚠️ App blocking is unavailable in this build — ' +
+        'Screen Time features will be skipped.\n' + LINKING_ERROR
     );
+}
+
+/**
+ * Returns the native module, or undefined after emitting the one-time warning.
+ */
+function requireNativeModule(): PrayerScreenTimeManager | undefined {
+    if (!nativeModule) {
+        warnUnavailableOnce();
+        return undefined;
+    }
+    return nativeModule;
+}
 
 /**
  * Check if Screen Time authorization is granted (iOS only)
@@ -43,10 +82,15 @@ export async function checkScreenTimeAuthorization(): Promise<string> {
         return 'notApplicable';
     }
 
+    const native = requireNativeModule();
+    if (!native) {
+        return 'unavailable';
+    }
+
     try {
-        return await ScreenTimeManager.checkScreenTimeAuthorization();
+        return await native.checkScreenTimeAuthorization();
     } catch (error) {
-        console.error('Error checking Screen Time authorization:', error);
+        console.warn('Could not read Screen Time authorization status:', error);
         return 'unknown';
     }
 }
@@ -60,29 +104,140 @@ export async function requestScreenTimeAuthorization(): Promise<boolean> {
         return false;
     }
 
+    const native = requireNativeModule();
+    if (!native) {
+        return false;
+    }
+
     try {
-        const granted = await ScreenTimeManager.requestScreenTimeAuthorization();
+        const granted = await native.requestScreenTimeAuthorization();
         console.log(granted ? '✅ Screen Time authorized' : '❌ Screen Time denied');
         return granted;
     } catch (error) {
-        console.error('Error requesting Screen Time authorization:', error);
+        console.warn('Screen Time authorization request failed:', error);
         return false;
     }
 }
 
+/** A selection summary describing "nothing chosen". */
+export const EMPTY_APP_SELECTION: BlockedAppSelection = {
+    applicationCount: 0,
+    categoryCount: 0,
+    webDomainCount: 0,
+    hasSelection: false,
+};
+
+/** Total number of things the user picked, across apps, categories and sites. */
+export function countSelectedItems(selection: BlockedAppSelection): number {
+    return (
+        selection.applicationCount +
+        selection.categoryCount +
+        selection.webDomainCount
+    );
+}
+
 /**
- * Open app selection picker (iOS only)
+ * Human-readable summary of a selection, e.g. "3 apps, 1 category".
+ *
+ * iOS hands back opaque tokens rather than app names, so a count is genuinely
+ * all there is to show — there is no way to render "Instagram, TikTok".
  */
-export async function selectAppsToBlock(): Promise<boolean> {
+export function describeSelection(selection: BlockedAppSelection): string {
+    if (!selection.hasSelection) {
+        return 'Not set up';
+    }
+
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const parts: string[] = [];
+
+    if (selection.applicationCount > 0) {
+        parts.push(plural(selection.applicationCount, 'app'));
+    }
+    if (selection.categoryCount > 0) {
+        parts.push(
+            selection.categoryCount === 1
+                ? '1 category'
+                : `${selection.categoryCount} categories`
+        );
+    }
+    if (selection.webDomainCount > 0) {
+        parts.push(plural(selection.webDomainCount, 'site'));
+    }
+
+    return parts.join(', ');
+}
+
+/**
+ * Open Apple's system app picker and persist whatever the user chooses (iOS only).
+ *
+ * The picker is rendered out-of-process by the system, which is why the app
+ * can let someone shield Instagram without ever being told Instagram is
+ * installed. Resolves with counts plus `cancelled` so callers can tell an
+ * empty selection apart from a dismissed sheet.
+ *
+ * Throws when Screen Time has not been authorized yet, since the picker
+ * cannot be presented without it — callers should request authorization first.
+ */
+export async function selectAppsToBlock(): Promise<BlockedAppSelectionResult> {
+    const cancelled: BlockedAppSelectionResult = {
+        ...EMPTY_APP_SELECTION,
+        cancelled: true,
+    };
+
     if (Platform.OS !== 'ios') {
-        return false;
+        return cancelled;
+    }
+
+    const native = requireNativeModule();
+    if (!native) {
+        return cancelled;
+    }
+
+    return native.selectAppsToBlock();
+}
+
+/**
+ * Read the stored app selection without showing any UI (iOS only).
+ */
+export async function getBlockedAppSelection(): Promise<BlockedAppSelection> {
+    if (Platform.OS !== 'ios') {
+        return EMPTY_APP_SELECTION;
+    }
+
+    const native = requireNativeModule();
+    if (!native) {
+        return EMPTY_APP_SELECTION;
     }
 
     try {
-        return await ScreenTimeManager.selectAppsToBlock();
+        return await native.getBlockedAppSelection();
     } catch (error) {
-        console.error('Error selecting apps to block:', error);
-        return false;
+        console.warn('Could not read the blocked app selection:', error);
+        return EMPTY_APP_SELECTION;
+    }
+}
+
+/**
+ * Forget the stored app selection (iOS only).
+ *
+ * With no selection stored the native layer shields everything during a prayer
+ * window, so this is "pause my whole phone", not "pause nothing".
+ */
+export async function clearBlockedAppSelection(): Promise<BlockedAppSelection> {
+    if (Platform.OS !== 'ios') {
+        return EMPTY_APP_SELECTION;
+    }
+
+    const native = requireNativeModule();
+    if (!native) {
+        return EMPTY_APP_SELECTION;
+    }
+
+    try {
+        return await native.clearBlockedAppSelection();
+    } catch (error) {
+        console.warn('Could not clear the blocked app selection:', error);
+        return EMPTY_APP_SELECTION;
     }
 }
 
@@ -94,10 +249,15 @@ export async function applyShield(appTokens: string[] = []): Promise<boolean> {
         return false;
     }
 
+    const native = requireNativeModule();
+    if (!native) {
+        return false;
+    }
+
     try {
-        return await ScreenTimeManager.applyShield(appTokens);
+        return await native.applyShield(appTokens);
     } catch (error) {
-        console.error('Error applying shield:', error);
+        console.warn('Could not apply the app shield:', error);
         return false;
     }
 }
@@ -110,10 +270,15 @@ export async function setShieldActive(scheduleId: string): Promise<boolean> {
         return false;
     }
 
+    const native = requireNativeModule();
+    if (!native) {
+        return false;
+    }
+
     try {
-        return await ScreenTimeManager.setShieldActive(scheduleId);
+        return await native.setShieldActive(scheduleId);
     } catch (error) {
-        console.error('Error setting shield active:', error);
+        console.warn('Could not mark the shield active:', error);
         return false;
     }
 }
@@ -127,9 +292,15 @@ export async function removeShield(scheduleId: string): Promise<boolean> {
         return false;
     }
 
+    const native = requireNativeModule();
+    if (!native) {
+        return false;
+    }
+
     try {
-        return await ScreenTimeManager.removeShield(scheduleId);
+        return await native.removeShield(scheduleId);
     } catch (error) {
+        // Logged loudly: a shield that fails to lift leaves apps blocked.
         console.error('Error removing shield:', error);
         return false;
     }
@@ -144,10 +315,15 @@ export async function setPrayerSessionActive(active: boolean): Promise<boolean> 
         return false;
     }
 
+    const native = requireNativeModule();
+    if (!native) {
+        return false;
+    }
+
     try {
-        return await ScreenTimeManager.setPrayerSessionActive(active);
+        return await native.setPrayerSessionActive(active);
     } catch (error) {
-        console.error('Error setting prayer session active:', error);
+        console.warn('Could not update the prayer session flag:', error);
         return false;
     }
 }
@@ -164,21 +340,26 @@ export async function schedulePrayerShields(
         return false;
     }
 
+    const native = requireNativeModule();
+    if (!native) {
+        return false;
+    }
+
     try {
         const enabledPrayers = prayerSchedule.filter(p => p.enabled);
-        console.log('📅 Scheduling prayer shields for iOS:', enabledPrayers);
+        console.log(`📅 Scheduling prayer shields for iOS: ${enabledPrayers.length} prayer(s)`);
 
-        const success = await ScreenTimeManager.schedulePrayerShields(enabledPrayers);
+        const success = await native.schedulePrayerShields(enabledPrayers);
 
         if (success) {
             console.log('✅ iOS prayer shields scheduled successfully');
         } else {
-            console.error('❌ Failed to schedule iOS prayer shields');
+            console.warn('⚠️ iOS prayer shields were not scheduled');
         }
 
         return success;
     } catch (error) {
-        console.error('Error scheduling prayer shields:', error);
+        console.warn('Could not schedule prayer shields:', error);
         return false;
     }
 }
@@ -191,10 +372,15 @@ export async function stopPrayerMonitoring(): Promise<boolean> {
         return false;
     }
 
+    const native = requireNativeModule();
+    if (!native) {
+        return false;
+    }
+
     try {
-        return await ScreenTimeManager.stopAllPrayerMonitoring();
+        return await native.stopAllPrayerMonitoring();
     } catch (error) {
-        console.error('Error stopping prayer monitoring:', error);
+        console.warn('Could not stop prayer monitoring:', error);
         return false;
     }
 }
@@ -211,6 +397,11 @@ export async function initializeIOSScreenTime(
         return true;
     }
 
+    if (!isScreenTimeAvailable()) {
+        warnUnavailableOnce();
+        return false;
+    }
+
     try {
         // Check authorization status
         const authStatus = await checkScreenTimeAuthorization();
@@ -219,11 +410,18 @@ export async function initializeIOSScreenTime(
             console.log('⚠️ Screen Time not authorized. Requesting...');
             const granted = await requestScreenTimeAuthorization();
             if (!granted) {
-                console.warn('❌ Screen Time authorization denied');
+                console.warn(
+                    '❌ Screen Time authorization was not granted — app blocking is off. ' +
+                    'Note that Screen Time cannot be authorized on the iOS Simulator; ' +
+                    'use a physical device to test app blocking.'
+                );
                 return false;
             }
         } else if (authStatus === 'denied') {
-            console.warn('❌ Screen Time authorization previously denied');
+            console.warn(
+                '❌ Screen Time authorization previously denied — app blocking is off. ' +
+                'It can be re-enabled in iOS Settings > Screen Time.'
+            );
             return false;
         }
 
@@ -233,12 +431,12 @@ export async function initializeIOSScreenTime(
         if (success) {
             console.log('✅ iOS Screen Time initialized successfully');
         } else {
-            console.error('❌ Failed to initialize iOS Screen Time');
+            console.warn('⚠️ iOS Screen Time initialized without shields');
         }
 
         return success;
     } catch (error) {
-        console.error('Error initializing iOS Screen Time:', error);
+        console.warn('Could not initialize iOS Screen Time:', error);
         return false;
     }
 }

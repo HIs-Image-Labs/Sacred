@@ -73,7 +73,7 @@ eas build --profile development --platform all
 3. Wait 1-2 weeks for approval
 4. Add entitlement to provisioning profile
 
-See [IOS_SCREEN_TIME_GUIDE.md](IOS_SCREEN_TIME_GUIDE.md) for full iOS setup.
+See [platform/ios-screen-time.md](platform/ios-screen-time.md) for full iOS setup.
 
 ## Files Created
 
@@ -90,9 +90,9 @@ See [IOS_SCREEN_TIME_GUIDE.md](IOS_SCREEN_TIME_GUIDE.md) for full iOS setup.
 - `services/prayerInterruption.ts` - Unified service (both platforms)
 
 **Docs:**
-- [IOS_SCREEN_TIME_GUIDE.md](IOS_SCREEN_TIME_GUIDE.md) - Complete iOS guide
-- [NATIVE_PRAYER_SETUP.md](NATIVE_PRAYER_SETUP.md) - Android setup guide
-- [PRAYSCREEN_APPROACH.md](PRAYSCREEN_APPROACH.md) - Technical details
+- [platform/ios-screen-time.md](platform/ios-screen-time.md) - Complete iOS guide
+- [platform/android-prayer-overlay.md](platform/android-prayer-overlay.md) - Android setup guide
+- [archive/prayscreen-approach.md](archive/prayscreen-approach.md) - Technical details
 
 ## Comparison: iOS vs Android
 
@@ -124,6 +124,6 @@ See full troubleshooting in platform-specific guides.
 
 **BOTH iOS and Android** now have true PrayScreen-like app blocking! 🎉
 
-- Read [IOS_SCREEN_TIME_GUIDE.md](IOS_SCREEN_TIME_GUIDE.md) for iOS details
-- Read [NATIVE_PRAYER_SETUP.md](NATIVE_PRAYER_SETUP.md) for Android details
+- Read [platform/ios-screen-time.md](platform/ios-screen-time.md) for iOS details
+- Read [platform/android-prayer-overlay.md](platform/android-prayer-overlay.md) for Android details
 

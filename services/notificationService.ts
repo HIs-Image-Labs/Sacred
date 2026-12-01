@@ -198,8 +198,23 @@ export function addNotificationReceivedListener(
   return Notifications.addNotificationReceivedListener(callback);
 }
 
+// Serializes syncs so two overlapping callers cannot interleave their
+// cancel-then-schedule passes. Without this, a second sync starting while the
+// first is mid-loop cancels nothing of its own but leaves the first sync's
+// remaining notifications in place, producing duplicate reminders.
+let syncQueue: Promise<Record<string, string>> = Promise.resolve({});
+
 // Sync prayer schedule items (from useAppStore) with notifications
-export async function syncPrayerScheduleItems(scheduleItems: PrayerScheduleItem[]) {
+export function syncPrayerScheduleItems(
+  scheduleItems: PrayerScheduleItem[]
+): Promise<Record<string, string>> {
+  syncQueue = syncQueue
+    .catch(() => ({}))
+    .then(() => performPrayerScheduleSync(scheduleItems));
+  return syncQueue;
+}
+
+async function performPrayerScheduleSync(scheduleItems: PrayerScheduleItem[]) {
   console.log('🔄 Syncing prayer schedule with notifications...', {
     totalItems: scheduleItems.length,
     enabledItems: scheduleItems.filter(i => i.enabled).length,

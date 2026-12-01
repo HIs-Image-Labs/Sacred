@@ -1,145 +1,154 @@
-# Sacred - Prayer App
+# Sacred — Prayer App
 
 Transform distraction into devotion. Sacred intercepts your phone distractions and invites you to pray.
 
-## 🚀 Quick Start
+Built with React Native, Expo Router and TypeScript, with native modules for
+system-level app blocking on iOS (Screen Time / FamilyControls) and Android
+(overlay service).
 
-### Prerequisites
+---
 
-- Node.js 18+ installed
-- npm or yarn
-- Expo Go app on your phone (for testing)
+## Quick start
 
-### Installation
+**Prerequisites:** Node.js 18+, npm, and either Expo Go (for the JS-only demo)
+or Xcode / Android Studio (for the native build).
 
 ```bash
-# 1. Install dependencies
 npm install
-
-# 2. Start the development server
 npx expo start
 ```
 
-### Running the App
+Then press `i` for the iOS simulator, `a` for the Android emulator, or scan the
+QR code with Expo Go.
 
-After starting the dev server:
+> The prayer interruption features need a native build, not Expo Go.
+> See **[docs/getting-started.md](docs/getting-started.md)**.
 
-- **iOS Simulator (Mac)**: Press `i` in terminal
-- **Android Emulator**: Press `a` in terminal  
-- **Physical Device**: Scan QR code with Expo Go app
+---
 
-## 📱 Features
+## Documentation
 
-- **Onboarding Flow**: Welcome, value proposition, app selection, frequency settings
-- **Home Dashboard**: Today's prayer count, streak, quick actions, prayer log
-- **Prayer Intercept**: Beautiful full-screen takeover with breathing animations
-- **Active Prayer**: Timer, rotating scriptures, progress tracking
-- **Prayer Complete**: Celebration with stats
-- **Journey/Stats**: Weekly chart, streak, total time with God
-- **Settings**: Customize apps, duration, goals
-- **Premium Upgrade**: Subscription flow
+All docs live in **[docs/](docs/README.md)**. The most useful entry points:
 
-## 🎨 Design
+| I want to… | Read |
+| --- | --- |
+| Build and run with native interruption | [docs/getting-started.md](docs/getting-started.md) |
+| Set up the backend | [docs/setup/supabase-auth.md](docs/setup/supabase-auth.md), [docs/setup/supabase-database.md](docs/setup/supabase-database.md) |
+| Understand iOS app blocking | [docs/platform/ios-screen-time.md](docs/platform/ios-screen-time.md) |
+| Understand Android app blocking | [docs/platform/android-prayer-overlay.md](docs/platform/android-prayer-overlay.md) |
+| Work on a feature | [docs/features/](docs/README.md#features) |
+| Match the visual language | [docs/design-system.md](docs/design-system.md) |
+| See what's planned | [docs/roadmap.md](docs/roadmap.md) |
 
-- **Theme**: Dark mode with Hallow-inspired aesthetics
-- **Colors**: True black background (#0d0d0d), teal/purple/amber gradients
-- **Typography**: Bold headlines, clean sans-serif
-- **Animations**: Smooth transitions using React Native Reanimated
+---
 
-## 📁 Project Structure
+## Features
+
+- **Onboarding** — welcome, value proposition, app selection, frequency settings
+- **Home dashboard** — today's prayer count, streak, quick actions, prayer log
+- **Prayer intercept** — full-screen takeover with breathing animations
+- **Active prayer** — timer, rotating scriptures, progress tracking
+- **Prayer complete** — celebration with stats
+- **Journey / stats** — weekly chart, streak, total time with God
+- **Prayer schedule** — scheduled prayers backed by Supabase with notifications
+- **App blocking** — native blocking of selected apps during prayer windows
+- **Settings** — apps, duration, goals
+- **Premium upgrade** — subscription flow (UI only; integrate RevenueCat for production)
+
+---
+
+## Project structure
 
 ```
 sacred-app/
-├── app/                    # Expo Router screens
-│   ├── (onboarding)/       # Onboarding flow
-│   ├── (tabs)/             # Main tab navigation
-│   ├── (modals)/           # Modal screens
-│   ├── _layout.tsx         # Root layout
-│   └── index.tsx           # Entry point
-├── components/
-│   └── ui/                 # Reusable UI components
-├── constants/
-│   ├── colors.ts           # Color palette
-│   └── prayers.ts          # Prayer/scripture data
-├── store/
-│   └── useAppStore.ts      # Zustand state management
-├── types/
-│   └── index.ts            # TypeScript types
-└── assets/                 # Images, icons
+├── app/                  # Expo Router screens
+│   ├── (onboarding)/     #   onboarding flow
+│   ├── (tabs)/           #   main tab navigation
+│   ├── (modals)/         #   modal screens
+│   └── prayer-session.tsx
+├── components/           # UI components (ui/, home/, PrayerLockScreen)
+├── services/             # Screen Time, notifications, prayer interruption
+├── store/                # Zustand state
+├── hooks/                # Shared React hooks
+├── lib/                  # Supabase client and helpers
+├── config/               # App configuration
+├── constants/            # Colours, prayers, scripture data
+├── types/                # TypeScript types
+├── ios-native/           # Native iOS modules (Screen Time, prayer overlay)
+├── android-native/       # Native Android modules (overlay service)
+├── plugins/              # Expo config plugins for the native modules
+├── scripts/              # Build and native file-sync scripts
+├── supabase/             # SQL migrations
+├── __tests__/            # Jest tests
+├── assets/               # Icons, images, fonts
+└── docs/                 # Project documentation
 ```
 
-## 🛠 Tech Stack
+---
 
-- **Framework**: React Native with Expo
-- **Router**: Expo Router (file-based routing)
-- **State**: Zustand
-- **Animations**: React Native Reanimated
-- **Gradients**: Expo Linear Gradient
-- **Language**: TypeScript
-
-## 🔧 Development Commands
+## Development
 
 ```bash
-# Start dev server
-npx expo start
-
-# Clear cache and start
-npx expo start -c
-
-# Run on iOS
-npx expo run:ios
-
-# Run on Android
-npx expo run:android
-
-# Install a package
-npx expo install [package-name]
-
-# Check for issues
-npx expo-doctor
+npx expo start           # start the dev server
+npx expo start -c        # start with a cleared cache
+npx expo run:ios         # native iOS build
+npx expo run:android     # native Android build
+npx expo install <pkg>   # add a dependency
+npx expo-doctor          # check for project issues
+npm test                 # run the Jest suite
 ```
 
-## 📦 Building for Production
+### Building for production
 
 ```bash
-# Install EAS CLI
 npm install -g eas-cli
-
-# Login to Expo
 eas login
-
-# Configure builds
 eas build:configure
-
-# Build for iOS
 eas build --platform ios
-
-# Build for Android
 eas build --platform android
 ```
 
-## 🎯 Demo Flow
+If EAS cloud builds fail for Android, see
+[docs/platform/android-local-builds.md](docs/platform/android-local-builds.md).
 
-1. Launch app → Onboarding
-2. Complete onboarding → Home screen
-3. Tap "Pray Now" → Prayer intercept
-4. Tap "Begin Prayer" → Active prayer with timer
-5. Wait 30 seconds → Tap "Amen"
-6. Prayer complete → Return home
-7. Check Journey tab for stats
-8. Settings → "Reset for Demo" to restart
+---
 
-## 📝 Notes
+## Tech stack
 
-- The actual app blocking functionality requires native Screen Time APIs (not included in this demo)
-- Prayer data and stats are stored in memory (add AsyncStorage for persistence)
-- Subscription flow is UI-only (integrate RevenueCat for production)
+| Layer | Choice |
+| --- | --- |
+| Framework | React Native + Expo |
+| Routing | Expo Router (file-based) |
+| State | Zustand |
+| Backend | Supabase (auth, database) |
+| Animation | React Native Reanimated |
+| Native (iOS) | Swift — FamilyControls, ManagedSettings, DeviceActivity |
+| Native (Android) | Java — overlay activity, service and bridge module |
+| Language | TypeScript |
 
-## 🙏 Credits
+---
+
+## Design
+
+- **Theme:** dark mode, Hallow-inspired
+- **Colours:** true black background (`#0d0d0d`), teal / purple / amber gradients
+- **Type:** bold headlines, clean sans-serif
+- **Motion:** smooth transitions via Reanimated
+
+Full specification: [docs/design-system.md](docs/design-system.md).
+
+---
+
+## Notes
+
+- iOS app blocking requires the Family Controls entitlement from Apple — see
+  [docs/reference/apple-entitlement-request.md](docs/reference/apple-entitlement-request.md).
+- The subscription flow is UI-only; integrate RevenueCat before shipping.
+
+## Credits
 
 Inspired by Hallow, the Catholic prayer app.
 
 ---
 
 Built with ❤️ and faith.
-# Sacred-App

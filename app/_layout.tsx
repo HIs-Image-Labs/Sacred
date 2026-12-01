@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -32,6 +32,9 @@ export default function RootLayout() {
   const user = useAuthStore((state) => state.user);
   const { showLockScreen, isLockScreenVisible, hideLockScreen, currentScheduleName, currentDuration } = usePrayerStore();
   const { blockedApps, settings, loadPrayerSchedule } = useAppStore();
+  // Gates notification scheduling on the permission prompt having resolved, so
+  // the schedule-change effect below is the only place that schedules.
+  const [notificationsGranted, setNotificationsGranted] = useState(false);
 
   useEffect(() => {
     initializeAuth();
@@ -41,10 +44,15 @@ export default function RootLayout() {
 
     const setupNotifications = async () => {
       const granted = await requestNotificationPermissions();
+      setNotificationsGranted(granted);
+
       if (granted) {
-        await syncPrayerScheduleItems(settings.prayerSchedule);
-        console.log('Prayer schedules synced with notifications');
+        // Scheduling itself is left to the [settings.prayerSchedule] effect
+        // below. Doing it here as well meant both effects ran a concurrent
+        // cancel-then-schedule pass on mount, which duplicated reminders.
         await initializePrayerInterruption(settings.prayerSchedule);
+      } else {
+        console.warn('⚠️ Notification permission denied — prayer reminders are off');
       }
     };
 
@@ -137,14 +145,24 @@ export default function RootLayout() {
     loadSchedule();
   }, [user?.id]);
 
-  // Sync notifications and prayer interruption whenever prayer schedule changes
+  // Reschedule notifications whenever the prayer schedule changes. Gated on the
+  // permission prompt having resolved so this is the only place that schedules;
+  // doing it here and in the mount effect above ran two concurrent
+  // cancel-then-schedule passes, which duplicated reminders.
   useEffect(() => {
-    const syncSchedules = async () => {
-      await syncPrayerScheduleItems(settings.prayerSchedule);
-      await updateUnifiedPrayerSchedule(settings.prayerSchedule);
-    };
+    if (!notificationsGranted) {
+      return;
+    }
 
-    syncSchedules();
+    syncPrayerScheduleItems(settings.prayerSchedule);
+  }, [settings.prayerSchedule, notificationsGranted]);
+
+  // Reschedule the app-blocking shields whenever the prayer schedule changes.
+  // Deliberately independent of notificationsGranted: app blocking rests on its
+  // own grant (Screen Time on iOS, overlay permission on Android), so denying
+  // notifications must not also switch blocking off.
+  useEffect(() => {
+    updateUnifiedPrayerSchedule(settings.prayerSchedule);
   }, [settings.prayerSchedule]);
 
   // Handle deep links to open prayer lock screen
