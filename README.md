@@ -38,7 +38,6 @@ All docs live in **[docs/](docs/README.md)**. The most useful entry points:
 | Understand Android app blocking | [docs/platform/android-prayer-overlay.md](docs/platform/android-prayer-overlay.md) |
 | Work on a feature | [docs/features/](docs/README.md#features) |
 | Match the visual language | [docs/design-system.md](docs/design-system.md) |
-| See what's planned | [docs/roadmap.md](docs/roadmap.md) |
 
 ---
 
