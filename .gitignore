@@ -51,3 +51,13 @@ expo-env.d.ts
 /android
 # Local Claude Code instructions (do not commit)
 CLAUDE.md
+
+# Local agent/MCP tooling (not part of the app)
+.agents/
+.claude/
+.mcp.json
+.playwright-mcp/
+skills-lock.json
+
+# Local Apple credentials helper — hardcodes personal account details
+scripts/fix-apple-capabilities.js
