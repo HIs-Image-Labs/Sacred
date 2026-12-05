@@ -17,6 +17,14 @@ interface AuthState {
   loading: boolean;
   error: string | null;
   isAuthenticated: boolean;
+  /**
+   * False until the persisted session has been read back from storage.
+   *
+   * Without this, isAuthenticated is false for the first frames of a cold
+   * start even when a valid session exists on disk, so the router would send a
+   * signed-in user to the welcome screen before the session loaded.
+   */
+  initialized: boolean;
 
   // Actions
   signInWithEmail: (email: string, password: string) => Promise<void>;
@@ -34,6 +42,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   loading: false,
   error: null,
   isAuthenticated: false,
+  initialized: false,
 
   signInWithEmail: async (email: string, password: string) => {
     try {
@@ -240,6 +249,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         session: session,
         isAuthenticated: !!session,
         loading: false,
+        initialized: true,
       });
     });
 
@@ -250,6 +260,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         session: session,
         isAuthenticated: !!session,
         loading: false,
+        initialized: true,
       });
     });
 

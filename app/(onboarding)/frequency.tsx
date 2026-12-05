@@ -11,6 +11,8 @@ import Animated, {
 import { Button } from '@/components/ui/Button';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
+import { useAuthStore } from '@/store/useAuthStore';
+import { updateUserSettings } from '@/lib/database';
 
 const AnimatedTouchable = Animated.createAnimatedComponent(TouchableOpacity);
 
@@ -91,7 +93,9 @@ function Option({ title, description, icon, isSelected, onSelect }: OptionProps)
 export default function FrequencyScreen() {
   const router = useRouter();
   const { updateSettings, completeOnboarding } = useAppStore();
+  const userId = useAuthStore((state) => state.user?.id);
   const [selected, setSelected] = useState<'once' | 'few' | 'every'>('few');
+  const [saving, setSaving] = useState(false);
   
   const options = [
     {
@@ -114,9 +118,27 @@ export default function FrequencyScreen() {
     },
   ];
   
-  const handleSetup = () => {
+  const handleSetup = async () => {
+    if (saving) {
+      return;
+    }
+    setSaving(true);
+
     updateSettings({ frequency: selected });
-    completeOnboarding();
+
+    // Persist the choice so it survives a reinstall. Onboarding is still
+    // marked complete if this fails - the frequency has a server-side default
+    // and is editable in settings, so a failed write is not worth trapping the
+    // user in the flow.
+    if (userId) {
+      try {
+        await updateUserSettings(userId, { frequency: selected });
+      } catch (error) {
+        console.error('Error saving prayer frequency:', error);
+      }
+    }
+
+    await completeOnboarding(userId);
     router.replace('/(tabs)');
   };
   

@@ -31,7 +31,8 @@ export default function RootLayout() {
   const initializeAuth = useAuthStore((state) => state.initializeAuth);
   const user = useAuthStore((state) => state.user);
   const { showLockScreen, isLockScreenVisible, hideLockScreen, currentScheduleName, currentDuration } = usePrayerStore();
-  const { blockedApps, settings, loadPrayerSchedule } = useAppStore();
+  const { blockedApps, settings, loadPrayerSchedule, hydrateOnboarding } = useAppStore();
+  const authInitialized = useAuthStore((state) => state.initialized);
   // Gates notification scheduling on the permission prompt having resolved, so
   // the schedule-change effect below is the only place that schedules.
   const [notificationsGranted, setNotificationsGranted] = useState(false);
@@ -144,6 +145,24 @@ export default function RootLayout() {
 
     loadSchedule();
   }, [user?.id]);
+
+  // Resolve this account's onboarding state before the router acts on it.
+  // Gated on authInitialized so a cold start with no stored session still
+  // reaches 'ready' - otherwise index.tsx would spin waiting on a fetch that
+  // never runs for a signed-out user.
+  useEffect(() => {
+    if (!authInitialized) {
+      return;
+    }
+
+    if (user?.id) {
+      hydrateOnboarding(user.id);
+    } else {
+      // Signed out: clear the previous account's flag so the next sign-in
+      // re-reads it from the server rather than inheriting a stale true.
+      useAppStore.setState({ isOnboarded: false, onboardingStatus: 'ready' });
+    }
+  }, [user?.id, authInitialized]);
 
   // Reschedule notifications whenever the prayer schedule changes. Gated on the
   // permission prompt having resolved so this is the only place that schedules;

@@ -41,6 +41,37 @@ export async function updateProfile(userId: string, updates: Partial<User>) {
   return data;
 }
 
+/**
+ * Whether this account has finished onboarding.
+ *
+ * Server-side rather than local so it survives a reinstall and follows the
+ * account across devices - the in-memory store cannot tell a new user from a
+ * returning one, since it resets to false on every launch.
+ */
+export async function getOnboardingCompleted(userId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('onboarding_completed')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) throw error;
+
+  // No profile row yet means the handle_new_user trigger has not caught up on
+  // a just-created account. That is a user who still needs onboarding, not one
+  // who is done, so fall back to false rather than skipping the flow.
+  return data?.onboarding_completed ?? false;
+}
+
+export async function setOnboardingCompleted(userId: string): Promise<void> {
+  const { error } = await supabase
+    .from('profiles')
+    .update({ onboarding_completed: true })
+    .eq('id', userId);
+
+  if (error) throw error;
+}
+
 // ============================================================================
 // USER SETTINGS OPERATIONS
 // ============================================================================
