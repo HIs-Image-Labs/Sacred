@@ -63,9 +63,12 @@ export default function WelcomeScreen() {
       </LinearGradient>
 
       <View style={styles.bottomSection}>
+        {/* "Get Started" is for people without an account, so it opens sign-up.
+            It used to open sign-in, same as the link below it, leaving new
+            users to find the sign-up link buried on the next screen. */}
         <Button
           title="Get Started"
-          onPress={() => router.push('/(onboarding)/sign-in')}
+          onPress={() => router.push('/(onboarding)/sign-up')}
         />
 
         <TouchableOpacity onPress={() => router.push('/(onboarding)/sign-in')}>

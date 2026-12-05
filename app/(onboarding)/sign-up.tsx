@@ -28,10 +28,13 @@ export default function SignUpScreen() {
 
   const { signUpWithEmail, signInWithGoogle, signInWithApple, loading, error, clearError, isAuthenticated } = useAuthStore();
 
-  // Navigate to home when authenticated
+  // Hand off to the router once authenticated. Deliberately not a direct jump
+  // to /(tabs): that skipped onboarding for every account, including brand new
+  // ones. index.tsx decides between onboarding and tabs from the account's
+  // persisted onboarding flag.
   useEffect(() => {
     if (isAuthenticated) {
-      router.replace('/(tabs)');
+      router.replace('/');
     }
   }, [isAuthenticated]);
 

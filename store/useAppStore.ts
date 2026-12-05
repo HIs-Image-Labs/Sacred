@@ -2,11 +2,24 @@ import { create } from 'zustand';
 import { BlockedApp, BlockedAppSelection, PrayerSession, UserSettings, UserStats, Scripture, ScriptureReflection } from '@/types';
 import { EMPTY_APP_SELECTION, getBlockedAppSelection } from '@/services/iosScreenTime';
 import { blockedApps as defaultApps, scriptures } from '@/constants/prayers';
-import { getPrayerSchedule } from '@/lib/database';
+import {
+  getPrayerSchedule,
+  getOnboardingCompleted,
+  setOnboardingCompleted,
+} from '@/lib/database';
 
 interface AppState {
   // Onboarding
   isOnboarded: boolean;
+
+  /**
+   * Tracks whether isOnboarded reflects the server yet.
+   *
+   * isOnboarded alone is ambiguous on a cold start: false could mean "new user"
+   * or "we have not asked yet". Routing on the ambiguous value is what made
+   * onboarding unreachable, so the router waits for 'ready' before deciding.
+   */
+  onboardingStatus: 'unknown' | 'loading' | 'ready';
 
   // Settings
   settings: UserSettings;
@@ -34,7 +47,8 @@ interface AppState {
   weeklyInsight: string | null;
 
   // Actions
-  completeOnboarding: () => void;
+  completeOnboarding: (userId?: string) => Promise<void>;
+  hydrateOnboarding: (userId: string) => Promise<void>;
   updateSettings: (settings: Partial<UserSettings>) => void;
   toggleBlockedApp: (appId: string) => void;
   setSelectedApps: (appIds: string[]) => void;
@@ -130,6 +144,7 @@ const initialTodaysPrayers: PrayerSession[] = [
 
 export const useAppStore = create<AppState>((set, get) => ({
   isOnboarded: false,
+  onboardingStatus: 'unknown',
   settings: initialSettings,
   blockedApps: initialBlockedApps,
   appSelection: EMPTY_APP_SELECTION,
@@ -145,7 +160,44 @@ export const useAppStore = create<AppState>((set, get) => ({
   todaysScripture: scriptures[0], // Start with first scripture
   weeklyInsight: null,
 
-  completeOnboarding: () => set({ isOnboarded: true }),
+  /**
+   * Reads this account's onboarding flag from the server into the store.
+   *
+   * Always lands on 'ready', success or failure, so a network error cannot
+   * leave the router waiting on a spinner forever.
+   */
+  hydrateOnboarding: async (userId: string) => {
+    set({ onboardingStatus: 'loading' });
+
+    try {
+      const completed = await getOnboardingCompleted(userId);
+      set({ isOnboarded: completed, onboardingStatus: 'ready' });
+    } catch (error) {
+      console.error('Error loading onboarding state:', error);
+      // Send the user to onboarding rather than into a half-configured app.
+      // Finishing it is idempotent, so a false negative costs a few taps;
+      // a false positive would strand them in tabs with nothing set up.
+      set({ isOnboarded: false, onboardingStatus: 'ready' });
+    }
+  },
+
+  completeOnboarding: async (userId?: string) => {
+    // Flip locally first so the router moves on even if the write is slow.
+    set({ isOnboarded: true, onboardingStatus: 'ready' });
+
+    if (!userId) {
+      console.warn('completeOnboarding called without a userId - not persisted');
+      return;
+    }
+
+    try {
+      await setOnboardingCompleted(userId);
+    } catch (error) {
+      // Leave the local flag set: forcing the user back through onboarding
+      // because of one failed write is worse than retrying on next launch.
+      console.error('Error persisting onboarding completion:', error);
+    }
+  },
 
   updateSettings: (newSettings) => set((state) => ({
     settings: { ...state.settings, ...newSettings }
@@ -411,6 +463,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   resetForDemo: () => set({
     isOnboarded: false,
+    // 'ready', not 'unknown': this is a deliberate local reset, so the router
+    // should act on it immediately instead of re-fetching the server flag
+    // (which still says true) and bouncing straight back to tabs.
+    onboardingStatus: 'ready',
     settings: initialSettings,
     blockedApps: initialBlockedApps,
     appSelection: EMPTY_APP_SELECTION,
