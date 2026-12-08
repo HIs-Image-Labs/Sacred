@@ -100,32 +100,6 @@ export const prayerTags = [
   'guidance',
 ];
 
-// Dynamic encouragement messages based on prayer progress
-export const encouragementMessages = {
-  0: "Start your day with prayer",
-  10: "You're off to a great start!",
-  25: "Keep the momentum going!",
-  50: "Halfway there, keep going!",
-  75: "Almost there!",
-  90: "So close to your goal!",
-  100: "Goal achieved! Well done!",
-  110: "Above and beyond! Amazing!",
-};
-
-// Get encouragement message based on progress percentage
-export const getEncouragement = (current: number, goal: number): string => {
-  const progress = Math.min((current / goal) * 100, 150);
-
-  if (progress === 0) return encouragementMessages[0];
-  if (progress < 25) return encouragementMessages[10];
-  if (progress < 50) return encouragementMessages[25];
-  if (progress < 75) return encouragementMessages[50];
-  if (progress < 90) return encouragementMessages[75];
-  if (progress < 100) return encouragementMessages[90];
-  if (progress === 100) return encouragementMessages[100];
-  return encouragementMessages[110];
-};
-
 // Curated scripture sets for scripture-led prayer
 export const scriptureSets = [
   {
