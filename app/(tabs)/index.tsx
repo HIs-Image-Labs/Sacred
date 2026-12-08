@@ -8,6 +8,11 @@ import { RhythmCard } from '@/components/home/RhythmCard';
 import { ProtectionCard } from '@/components/home/ProtectionCard';
 import { ScriptureChip } from '@/components/home/ScriptureChip';
 import { DayTimeline } from '@/components/home/DayTimeline';
+import { QuickScheduleSheet } from '@/components/home/QuickScheduleSheet';
+import {
+  FAB_CLEARANCE,
+  FloatingActionButton,
+} from '@/components/ui/FloatingActionButton';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -19,6 +24,13 @@ import {
   getFocus,
   getProtectionSummary,
 } from '@/lib/home';
+import {
+  appendScheduleItem,
+  removeScheduleItem,
+  replaceScheduleItem,
+} from '@/lib/quickSchedule';
+import { createPrayerScheduleItem } from '@/lib/database';
+import { PrayerScheduleItem } from '@/types';
 
 /**
  * A clock that re-renders the screen on an interval.
@@ -46,7 +58,9 @@ export default function HomeScreen() {
   const appSelection = useAppStore((state) => state.appSelection);
   const dismissIntercept = useAppStore((state) => state.dismissIntercept);
   const refreshAppSelection = useAppStore((state) => state.refreshAppSelection);
+  const updateSettings = useAppStore((state) => state.updateSettings);
   const user = useAuthStore((state) => state.user);
+  const [isQuickScheduleOpen, setIsQuickScheduleOpen] = useState(false);
 
   useRefreshUserData();
 
@@ -87,6 +101,67 @@ export default function HomeScreen() {
     router.push('/(modals)/prayer-schedule');
   }, [router]);
 
+  /**
+   * Stores a prayer time the quick sheet built, and puts it on this screen.
+   *
+   * Optimistic, the way the store's own updateSettings and the schedule
+   * modal's duration edit are: setting prayerSchedule re-renders the timeline
+   * and the focus card at once, and re-runs the reminder sync, so the new
+   * prayer is visible and has a reminder before the round trip finishes. The
+   * id it arrives with is a local one, so the stored row's id takes its place
+   * on success - that is what keeps a later edit or delete in the schedule
+   * modal pointed at the right row.
+   *
+   * Resolves to a sentence on failure instead of throwing: the sheet stays
+   * open and says so, rather than closing over a prayer that was never saved.
+   */
+  const saveQuickPrayerTime = useCallback(
+    async (item: PrayerScheduleItem): Promise<string | null> => {
+      if (!user?.id) {
+        // Should be unreachable - the button that opens the sheet is only
+        // rendered for a signed-in account - but the schedule is a per-account
+        // table, so there is nowhere to put this prayer without one.
+        return 'Sign in to keep a prayer schedule.';
+      }
+
+      const before = useAppStore.getState().settings.prayerSchedule;
+      await updateSettings({ prayerSchedule: appendScheduleItem(before, item) });
+
+      try {
+        const stored = await createPrayerScheduleItem(user.id, {
+          name: item.name,
+          time: item.time,
+          duration: item.duration,
+          enabled: item.enabled,
+        });
+
+        await updateSettings({
+          prayerSchedule: replaceScheduleItem(
+            useAppStore.getState().settings.prayerSchedule,
+            item.id,
+            stored
+          ),
+        });
+
+        return null;
+      } catch (error) {
+        console.error('Error adding a prayer time from Home:', error);
+
+        // Take it back off: a prayer time on the timeline that no account holds
+        // would come back as missed tomorrow and vanish on the next load.
+        await updateSettings({
+          prayerSchedule: removeScheduleItem(
+            useAppStore.getState().settings.prayerSchedule,
+            item.id
+          ),
+        });
+
+        return 'Could not save this prayer time. Check your connection and try again.';
+      }
+    },
+    [updateSettings, user?.id]
+  );
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView
@@ -124,8 +199,28 @@ export default function HomeScreen() {
           onAddPrayerTime={openSchedule}
         />
 
-        <View style={styles.bottomSpacer} />
+        <View testID="home-bottom-spacer" style={styles.bottomSpacer} />
       </ScrollView>
+
+      {/*
+        The schedule is a per-account table, so with no session there is
+        nowhere for a new prayer time to go. Hidden rather than shown and
+        refused: a button that opens a sheet which cannot save is worse than
+        no button.
+      */}
+      {user?.id ? (
+        <FloatingActionButton
+          onPress={() => setIsQuickScheduleOpen(true)}
+          accessibilityLabel="Schedule a prayer time"
+        />
+      ) : null}
+
+      <QuickScheduleSheet
+        isVisible={isQuickScheduleOpen}
+        schedule={settings.prayerSchedule}
+        onSave={saveQuickPrayerTime}
+        onClose={() => setIsQuickScheduleOpen(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -142,6 +237,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
   bottomSpacer: {
-    height: 32,
+    // Derived from the floating button's own geometry so it cannot cover the
+    // last row of the day timeline.
+    height: FAB_CLEARANCE,
   },
 });
