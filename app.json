@@ -76,6 +76,7 @@
         }
       ],
       "./plugins/withModularHeaders.js",
+      "./plugins/withTunnelBundleURL.js",
       "./plugins/withPrayerOverlay",
       [
         "@react-native-google-signin/google-signin",
