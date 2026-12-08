@@ -17,6 +17,7 @@ import {
   syncPrayerScheduleItems,
 } from '@/services/notificationService';
 import { addPrayerCompletedListener, addPrayerDismissedListener } from '@/services/nativePrayerOverlay';
+import { notificationScheduleFor } from '@/lib/settings';
 import { createPrayerSession, updateUserStatsAfterPrayer } from '@/lib/database';
 import { buildNativePrayerRecord } from '@/lib/prayerSession';
 import { useActivePrayer } from '@/hooks/useActivePrayer';
@@ -176,13 +177,19 @@ export default function RootLayout() {
   // permission prompt having resolved so this is the only place that schedules;
   // doing it here and in the mount effect above ran two concurrent
   // cancel-then-schedule passes, which duplicated reminders.
+  //
+  // Through notificationScheduleFor, which is what honours the user's own
+  // reminders preference. Passing settings.prayerSchedule straight in ignored
+  // it: this effect re-runs on every schedule change, so switching reminders
+  // off and then touching the schedule - editing a prayer, or adding a time
+  // from Home - registered the whole schedule again behind the user's back.
   useEffect(() => {
     if (!notificationsGranted) {
       return;
     }
 
-    syncPrayerScheduleItems(settings.prayerSchedule);
-  }, [settings.prayerSchedule, notificationsGranted]);
+    syncPrayerScheduleItems(notificationScheduleFor(settings));
+  }, [settings.prayerSchedule, settings.notificationsEnabled, notificationsGranted]);
 
   // Reschedule the app-blocking shields whenever the prayer schedule changes.
   // Deliberately independent of notificationsGranted: app blocking rests on its
