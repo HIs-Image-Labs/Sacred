@@ -28,6 +28,13 @@ jest.mock('@/services/iosScreenTime', () => ({
 }));
 jest.mock('@/lib/database', () => ({}));
 
+// The app store reaches the notification scheduler to keep prayer reminders in
+// step with the settings; Home has nothing to do with scheduling, and the real
+// module pulls in expo-notifications' device-token registration on import.
+jest.mock('@/services/notificationService', () => ({
+  syncPrayerScheduleItems: jest.fn().mockResolvedValue({}),
+}));
+
 // expo-font's loaded-font registry is not initialised under jest-expo, so the
 // real icon set throws on construction.
 jest.mock('@expo/vector-icons', () => ({
