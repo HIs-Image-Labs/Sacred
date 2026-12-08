@@ -1,9 +1,8 @@
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import React, { useEffect, useMemo } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -15,13 +14,44 @@ import Animated, {
 import { Button } from '@/components/ui/Button';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
-import { scriptures } from '@/constants/prayers';
+import { getDailyScripture } from '@/lib/home';
+import { getPendingScheduledPrayer, getScheduledDurationMinutes } from '@/lib/prayerSession';
 
+/**
+ * The pause offered when the user reaches for something they chose to put down.
+ *
+ * It deliberately says nothing about which app was blocked. iOS hands back
+ * opaque FamilyControls tokens that only the app's own extensions can resolve,
+ * so the app genuinely cannot know, and the branch that used to show an app
+ * name and icon was unreachable in every build.
+ */
 export default function InterceptScreen() {
   const router = useRouter();
-  const { interceptedApp, startPrayer, dismissIntercept } = useAppStore();
+  const startPrayer = useAppStore((state) => state.startPrayer);
+  const dismissIntercept = useAppStore((state) => state.dismissIntercept);
+  const prayerSchedule = useAppStore((state) => state.settings.prayerSchedule);
+  const todaysPrayers = useAppStore((state) => state.todaysPrayers);
 
-  const scripture = scriptures[Math.floor(Math.random() * scriptures.length)];
+  // Keyed to the calendar day: the verse must not change while it is being
+  // read, and picking at random meant any re-render swapped it mid-sentence.
+  // Sharing Home's helper also means Home and this screen quote the same verse.
+  const dayKey = new Date().toDateString();
+  const scripture = useMemo(() => getDailyScripture(new Date(dayKey)), [dayKey]);
+
+  /**
+   * How long the pause actually is.
+   *
+   * Read from the prayer the day plan says is due, through the same helper
+   * Home's focus card uses, so the two can never advertise different lengths
+   * for the same prayer. It used to be the hardcoded string "2 minute pause".
+   */
+  const pauseMinutes = useMemo(
+    () =>
+      getScheduledDurationMinutes(
+        getPendingScheduledPrayer(prayerSchedule, todaysPrayers, new Date())
+      ),
+    [prayerSchedule, todaysPrayers]
+  );
 
   const scale1 = useSharedValue(1);
   const scale2 = useSharedValue(1);
@@ -80,7 +110,9 @@ export default function InterceptScreen() {
   const pulseStyle = useAnimatedStyle(() => ({ opacity: pulseOpacity.value }));
 
   const handleBeginPrayer = () => {
-    startPrayer(interceptedApp?.id);
+    // No triggeredBy: the user chose to pray here. Marking it as app-triggered
+    // would have Home's timeline claim an app block it cannot know about.
+    startPrayer();
     router.replace('/(modals)/active-prayer');
   };
 
@@ -104,20 +136,6 @@ export default function InterceptScreen() {
         </View>
 
         <SafeAreaView style={styles.safeArea}>
-          {/* Blocked app indicator */}
-          {interceptedApp && (
-            <View style={styles.appIndicator}>
-              <View style={styles.appIcon}>
-                {interceptedApp.iconUri ? (
-                  <Image source={{ uri: interceptedApp.iconUri }} style={styles.appIconImage} resizeMode="cover" />
-                ) : (
-                  <Ionicons name="square-outline" size={18} color="rgba(255,255,255,0.5)" />
-                )}
-              </View>
-              <Text style={styles.appName}>{interceptedApp.name}</Text>
-            </View>
-          )}
-
           {/* Scripture */}
           <View style={styles.content}>
             <Text style={styles.scripture}>"{scripture.text}"</Text>
@@ -127,13 +145,18 @@ export default function InterceptScreen() {
           {/* Duration indicator */}
           <View style={styles.durationContainer}>
             <Animated.View style={[styles.pulseDot, pulseStyle]} />
-            <Text style={styles.durationText}>2 minute pause</Text>
+            <Text style={styles.durationText}>{pauseMinutes} minute pause</Text>
           </View>
 
           {/* Actions */}
           <View style={styles.actions}>
             <Button title="Begin Prayer" onPress={handleBeginPrayer} style={styles.beginButton} />
-            <TouchableOpacity onPress={handleNotNow} style={styles.notNowButton}>
+            <TouchableOpacity
+              onPress={handleNotNow}
+              style={styles.notNowButton}
+              accessibilityRole="button"
+              accessibilityLabel="Skip this prayer pause for now"
+            >
               <Text style={styles.notNowText}>Not now</Text>
             </TouchableOpacity>
           </View>
@@ -177,31 +200,6 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     paddingHorizontal: 24,
-  },
-  appIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    opacity: 0.5,
-    marginTop: 20,
-  },
-  appIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  appIconImage: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-  },
-  appName: {
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.5)',
   },
   content: {
     flex: 1,

@@ -10,6 +10,7 @@ import {
   PrayerCollection,
   UserPrayer,
 } from '@/types';
+import { secondsToStoredMinutes, storedMinutesToSeconds } from '@/lib/prayerSession';
 
 // ============================================================================
 // PROFILE OPERATIONS
@@ -172,14 +173,22 @@ export async function getUserStats(userId: string) {
   } as UserStats;
 }
 
+/**
+ * Records a finished prayer against the account's running totals.
+ *
+ * `durationSeconds` is seconds, like every other duration in the app; the RPC's
+ * p_duration is minutes, because it adds straight onto user_stats.total_minutes.
+ * Returns the stats the server recalculated, so a caller can show a streak that
+ * already counts the prayer just finished instead of yesterday's number.
+ */
 export async function updateUserStatsAfterPrayer(
   userId: string,
-  duration: number,
+  durationSeconds: number,
   completedAt: Date = new Date()
 ) {
   const { error } = await supabase.rpc('update_stats_after_prayer', {
     p_user_id: userId,
-    p_duration: duration,
+    p_duration: secondsToStoredMinutes(durationSeconds),
     p_completed_at: completedAt.toISOString(),
   });
 
@@ -193,6 +202,10 @@ export async function updateUserStatsAfterPrayer(
 // PRAYER SESSION OPERATIONS
 // ============================================================================
 
+/**
+ * Writes a finished prayer. `session.duration` is seconds, as everywhere else
+ * in the app; the prayer_sessions.duration column is whole minutes.
+ */
 export async function createPrayerSession(
   userId: string,
   session: Omit<PrayerSession, 'id' | 'createdAt'>
@@ -203,7 +216,7 @@ export async function createPrayerSession(
       user_id: userId,
       started_at: session.startedAt.toISOString(),
       completed_at: session.completedAt?.toISOString(),
-      duration: session.duration,
+      duration: secondsToStoredMinutes(session.duration),
       triggered_by: session.triggeredBy,
       completed: session.completed,
       mode: session.mode,
@@ -226,7 +239,10 @@ export async function updatePrayerSession(
     .from('prayer_sessions')
     .update({
       completed_at: updates.completedAt?.toISOString(),
-      duration: updates.duration,
+      // Left undefined when the caller is not changing it, so the column keeps
+      // its value rather than being overwritten with a converted zero.
+      duration:
+        updates.duration === undefined ? undefined : secondsToStoredMinutes(updates.duration),
       completed: updates.completed,
       journal_entry: updates.journalEntry,
       intent: updates.intent,
@@ -258,7 +274,7 @@ export async function getPrayerSessions(
     id: session.id,
     startedAt: new Date(session.started_at),
     completedAt: session.completed_at ? new Date(session.completed_at) : null,
-    duration: session.duration,
+    duration: storedMinutesToSeconds(session.duration),
     triggeredBy: session.triggered_by,
     completed: session.completed,
     mode: session.mode,
@@ -333,7 +349,7 @@ export async function getTodaysPrayerSessions(userId: string) {
     id: session.id,
     startedAt: new Date(session.started_at),
     completedAt: session.completed_at ? new Date(session.completed_at) : null,
-    duration: session.duration,
+    duration: storedMinutesToSeconds(session.duration),
     triggeredBy: session.triggered_by,
     completed: session.completed,
     mode: session.mode,

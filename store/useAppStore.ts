@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { BlockedApp, BlockedAppSelection, PrayerSession, UserSettings, UserStats, Scripture, ScriptureReflection } from '@/types';
+import { BlockedAppSelection, PrayerMode, PrayerSession, UserSettings, UserStats, Scripture, ScriptureReflection } from '@/types';
 import { EMPTY_APP_SELECTION, getBlockedAppSelection } from '@/services/iosScreenTime';
 import { scriptures } from '@/constants/prayers';
 import {
@@ -20,6 +20,23 @@ import {
   withGraceDayLimits,
 } from '@/lib/settings';
 import { syncPrayerScheduleItems } from '@/services/notificationService';
+import { secondsToStoredMinutes, toMondayFirstWeek } from '@/lib/prayerSession';
+
+/**
+ * What the prayer screen knows about a prayer that the store does not.
+ *
+ * `startedAt` lets a prayer the store never started be completed anyway: a
+ * scheduled prayer begins in the lock screen, which has its own session state,
+ * so there is no `currentPrayer` to finish.
+ */
+export interface CompletePrayerOptions {
+  startedAt?: Date;
+  /** Seconds. The whole app measures a prayer in seconds. */
+  durationSeconds?: number;
+  mode?: PrayerMode;
+  triggeredBy?: string | null;
+  tags?: string[];
+}
 
 interface AppState {
   // Onboarding
@@ -52,7 +69,6 @@ interface AppState {
   // Current prayer state
   currentPrayer: PrayerSession | null;
   isInterceptActive: boolean;
-  interceptedApp: BlockedApp | null;
 
   // Scripture & Reflections
   scriptureReflections: ScriptureReflection[];
@@ -78,8 +94,7 @@ interface AppState {
   setAppSelection: (selection: BlockedAppSelection) => void;
   refreshAppSelection: () => Promise<BlockedAppSelection>;
   startPrayer: (triggeredBy?: string) => void;
-  completePrayer: (userId?: string) => Promise<void>;
-  triggerIntercept: (app: BlockedApp) => void;
+  completePrayer: (userId?: string, options?: CompletePrayerOptions) => Promise<boolean>;
   dismissIntercept: () => void;
   /** Reads this account's stats and today's prayers. */
   loadUserData: (userId: string) => Promise<void>;
@@ -149,7 +164,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   todaysPrayers: [],
   currentPrayer: null,
   isInterceptActive: false,
-  interceptedApp: null,
 
   // Scripture & Reflections
   scriptureReflections: [],
@@ -278,47 +292,86 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ currentPrayer: newPrayer, isInterceptActive: false });
   },
 
-  completePrayer: async (userId) => {
+  /**
+   * Finishes a prayer: locally first, then to the account.
+   *
+   * Returns whether the prayer reached Supabase, so the screen can decide
+   * between the celebration and its "could not save" state. The local update
+   * happens either way — the prayer happened, and losing it from today's list
+   * because the network was down would be the app lying to the user.
+   *
+   * Durations are seconds throughout; lib/database.ts converts to the stored
+   * minutes once, at the write.
+   */
+  completePrayer: async (userId, options) => {
     const { currentPrayer, todaysPrayers, stats } = get();
-    if (currentPrayer) {
-      const completedPrayer: PrayerSession = {
-        ...currentPrayer,
-        completedAt: new Date(),
-        completed: true,
-        duration: Math.floor((Date.now() - currentPrayer.startedAt.getTime()) / 1000),
-      };
 
-      set({
-        currentPrayer: null,
-        todaysPrayers: [...todaysPrayers, completedPrayer],
-        stats: {
-          ...stats,
-          totalPrayers: stats.totalPrayers + 1,
-          totalMinutes: stats.totalMinutes + Math.floor(completedPrayer.duration / 60),
-        },
-        interceptedApp: null,
-      });
+    const startedAt = currentPrayer?.startedAt ?? options?.startedAt;
+    if (!startedAt) return false;
 
-      if (!userId) return;
-      // The database keeps minutes.
-      const minutes = Math.floor(completedPrayer.duration / 60);
-      try {
-        await createPrayerSession(userId, { ...completedPrayer, duration: minutes });
-        await updateUserStatsAfterPrayer(userId, minutes, completedPrayer.completedAt!);
-      } catch (error) {
-        console.error('Error saving prayer session:', error);
+    const completedAt = new Date();
+    const durationSeconds =
+      options?.durationSeconds ??
+      Math.max(0, Math.floor((completedAt.getTime() - startedAt.getTime()) / 1000));
+
+    const completedPrayer: PrayerSession = {
+      ...currentPrayer,
+      id: currentPrayer?.id ?? completedAt.getTime().toString(),
+      startedAt,
+      completedAt,
+      completed: true,
+      duration: durationSeconds,
+      triggeredBy: options?.triggeredBy ?? currentPrayer?.triggeredBy ?? null,
+      mode: options?.mode ?? currentPrayer?.mode,
+      tags: options?.tags ?? currentPrayer?.tags,
+    };
+
+    set({
+      currentPrayer: null,
+      todaysPrayers: [...todaysPrayers, completedPrayer],
+      stats: {
+        ...stats,
+        totalPrayers: stats.totalPrayers + 1,
+        // Mirrors how the stored minutes are counted, so the optimistic total
+        // matches what the server will come back with.
+        totalMinutes: stats.totalMinutes + secondsToStoredMinutes(durationSeconds),
+      },
+    });
+
+    if (!userId) return false;
+
+    try {
+      await createPrayerSession(userId, completedPrayer);
+
+      // The RPC recomputes the streak server-side and hands the new stats back,
+      // so the celebration screen can show a streak that already counts this
+      // prayer. Recomputing it locally was what left it a day behind.
+      const refreshed = await updateUserStatsAfterPrayer(userId, durationSeconds, completedAt);
+      if (refreshed) {
+        set({ stats: { ...refreshed, weeklyPrayers: toMondayFirstWeek(refreshed.weeklyPrayers) } });
       }
+
+      return true;
+    } catch (error) {
+      console.error('Error saving prayer session:', error);
+      return false;
     }
   },
 
-  triggerIntercept: (app) => set({
-    isInterceptActive: true,
-    interceptedApp: app,
-  }),
-
+  /**
+   * The user backed out of the prayer flow.
+   *
+   * Also drops any prayer in progress: a prayer the user walked away from must
+   * not sit in `currentPrayer` forever, or Home keeps offering to resume a
+   * session that ended hours ago.
+   *
+   * There is no matching `triggerIntercept`. iOS hands back opaque
+   * FamilyControls tokens, so the app can never learn which app was blocked,
+   * and nothing could ever fill in an intercepted app to dismiss.
+   */
   dismissIntercept: () => set({
     isInterceptActive: false,
-    interceptedApp: null,
+    currentPrayer: null,
   }),
 
   // New Phase 2 actions
@@ -365,9 +418,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         stats: {
           ...stats,
           totalPrayers: stats.totalPrayers + 1,
-          totalMinutes: stats.totalMinutes + Math.floor(completedPrayer.duration / 60),
+          totalMinutes: stats.totalMinutes + secondsToStoredMinutes(completedPrayer.duration),
         },
-        interceptedApp: null,
       });
 
       // Check streak and calculate weekly insight
@@ -514,13 +566,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         getUserStats(userId),
         getTodaysPrayerSessions(userId),
       ]);
-      const week = stats.weeklyPrayers;
       set({
         // The database counts the week from Sunday; the chart starts Monday.
-        stats: { ...stats, weeklyPrayers: [...week.slice(1), week[0]] },
-        todaysPrayers: sessions
-          .map((session) => ({ ...session, duration: session.duration * 60 }))
-          .reverse(),
+        stats: { ...stats, weeklyPrayers: toMondayFirstWeek(stats.weeklyPrayers) },
+        // Durations arrive in seconds already — lib/database.ts converts the
+        // stored minutes once, on the way out. Scaling again here was the
+        // second conversion that made a session's length depend on its route.
+        todaysPrayers: [...sessions].reverse(),
       });
     } catch (error) {
       console.error('Error loading user data:', error);
@@ -535,7 +587,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     todaysPrayers: [],
     currentPrayer: null,
     isInterceptActive: false,
-    interceptedApp: null,
     scriptureReflections: [],
     favoriteScriptures: [],
     weeklyInsight: null,

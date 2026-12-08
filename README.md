@@ -110,8 +110,7 @@ sacred-app/
 ├── app/                  # Expo Router screens
 │   ├── (onboarding)/     #   onboarding flow
 │   ├── (tabs)/           #   main tab navigation
-│   ├── (modals)/         #   modal screens
-│   └── prayer-session.tsx
+│   └── (modals)/         #   modal screens, incl. the prayer session
 ├── components/           # UI components (ui/, home/, PrayerLockScreen)
 ├── services/             # Screen Time, notifications, prayer interruption
 ├── store/                # Zustand state

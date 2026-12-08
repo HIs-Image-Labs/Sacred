@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
@@ -14,13 +14,29 @@ import Animated, {
 import { Button } from '@/components/ui/Button';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
+import { useRefreshUserData } from '@/hooks/useRefreshUserData';
+import { formatDurationPhrase } from '@/lib/prayerSession';
 
 export default function PrayerCompleteScreen() {
   const router = useRouter();
-  const { stats, interceptedApp, todaysPrayers } = useAppStore();
+  const stats = useAppStore((state) => state.stats);
+  const todaysPrayers = useAppStore((state) => state.todaysPrayers);
+
+  /**
+   * Re-reads this account's stats as the screen appears.
+   *
+   * completePrayer already writes back the stats the server recalculated, so
+   * the streak below normally counts the prayer just finished. This is the
+   * backstop for the cases it cannot cover — a save that failed, or arriving
+   * here by any route other than finishing a prayer — because a celebration
+   * screen quoting yesterday's streak is worse than a moment's delay.
+   */
+  useRefreshUserData();
 
   const lastPrayer = todaysPrayers[todaysPrayers.length - 1];
-  const duration = lastPrayer ? Math.floor(lastPrayer.duration / 60) : 2;
+  // Null, not a guess: this screen used to claim "2 minutes with God" whenever
+  // it could not find the session, which is a number the app invented.
+  const durationPhrase = formatDurationPhrase(lastPrayer?.duration ?? null);
 
   const checkScale = useSharedValue(0);
   const checkOpacity = useSharedValue(0);
@@ -61,7 +77,9 @@ export default function PrayerCompleteScreen() {
 
             <Animated.View style={contentStyle}>
               <Text style={styles.title}>Amen</Text>
-              <Text style={styles.subtitle}>{duration} minutes with God</Text>
+              <Text style={styles.subtitle}>
+                {durationPhrase ? `${durationPhrase} with God` : 'Time with God'}
+              </Text>
 
               <View style={styles.statsContainer}>
                 <View style={styles.stat}>
@@ -84,12 +102,10 @@ export default function PrayerCompleteScreen() {
           </View>
 
           <View style={styles.actions}>
+            {/* No "Continue to <app>" button: iOS hands back opaque
+                FamilyControls tokens, so the app can never know which app the
+                user was reaching for. */}
             <Button title="Return Home" onPress={() => router.replace('/(tabs)')} />
-            {interceptedApp && (
-              <TouchableOpacity onPress={() => router.replace('/(tabs)')} style={styles.continueButton}>
-                <Text style={styles.continueText}>Continue to {interceptedApp.name}</Text>
-              </TouchableOpacity>
-            )}
           </View>
         </SafeAreaView>
       </LinearGradient>
@@ -176,13 +192,5 @@ const styles = StyleSheet.create({
   },
   actions: {
     paddingBottom: 20,
-  },
-  continueButton: {
-    paddingVertical: 16,
-    alignItems: 'center',
-  },
-  continueText: {
-    fontSize: 14,
-    color: 'rgba(255,255,255,0.4)',
   },
 });
