@@ -5,10 +5,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { Card } from '@/components/ui/Card';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
+import { useAppSelection } from '@/hooks/useAppSelection';
+import { useRefreshUserData } from '@/hooks/useRefreshUserData';
 
 export default function JourneyScreen() {
-  const { stats, blockedApps } = useAppStore();
-  const blockedCount = blockedApps.filter(a => a.isBlocked).length;
+  const { stats } = useAppStore();
+  const { selectedCount: blockedCount } = useAppSelection();
+  useRefreshUserData();
 
   const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   const weekTotal = stats.weeklyPrayers.reduce((a, b) => a + b, 0);

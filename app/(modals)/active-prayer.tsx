@@ -13,6 +13,7 @@ import Animated, {
 import { Button } from '@/components/ui/Button';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
+import { useAuthStore } from '@/store/useAuthStore';
 import { scriptures } from '@/constants/prayers';
 
 const MINIMUM_PRAYER_TIME = 30;
@@ -20,6 +21,7 @@ const MINIMUM_PRAYER_TIME = 30;
 export default function ActivePrayerScreen() {
   const router = useRouter();
   const { completePrayer } = useAppStore();
+  const userId = useAuthStore((state) => state.user?.id);
   const [seconds, setSeconds] = useState(0);
   const [scriptureIndex, setScriptureIndex] = useState(0);
 
@@ -44,7 +46,7 @@ export default function ActivePrayerScreen() {
   };
 
   const handleAmen = () => {
-    completePrayer();
+    void completePrayer(userId);
     router.replace('/(modals)/prayer-complete');
   };
 

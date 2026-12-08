@@ -26,6 +26,7 @@ import {
   initializePrayerInterruption,
   updatePrayerSchedule as updateUnifiedPrayerSchedule,
   getPrayerInterruptionInfo,
+  clearBlockedApps,
 } from '@/services/prayerInterruption';
 
 export default function RootLayout() {
@@ -166,6 +167,10 @@ export default function RootLayout() {
     } else {
       // Signed out: clear the previous account's flag so the next sign-in
       // re-reads it from the server rather than inheriting a stale true.
+      // Nothing of the previous account may show to the next one, including
+      // the apps it chose to pause on this phone.
+      useAppStore.getState().resetUserData();
+      void clearBlockedApps();
       useAppStore.setState({ isOnboarded: false, onboardingStatus: 'ready' });
     }
   }, [user?.id, authInitialized]);

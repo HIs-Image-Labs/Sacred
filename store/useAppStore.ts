@@ -1,11 +1,15 @@
 import { create } from 'zustand';
 import { BlockedApp, BlockedAppSelection, PrayerSession, UserSettings, UserStats, Scripture, ScriptureReflection } from '@/types';
 import { EMPTY_APP_SELECTION, getBlockedAppSelection } from '@/services/iosScreenTime';
-import { blockedApps as defaultApps, scriptures } from '@/constants/prayers';
+import { scriptures } from '@/constants/prayers';
 import {
   getPrayerSchedule,
   getOnboardingCompleted,
   setOnboardingCompleted,
+  getUserStats,
+  getTodaysPrayerSessions,
+  createPrayerSession,
+  updateUserStatsAfterPrayer,
 } from '@/lib/database';
 
 interface AppState {
@@ -23,7 +27,6 @@ interface AppState {
 
   // Settings
   settings: UserSettings;
-  blockedApps: BlockedApp[];
 
   /**
    * What the user picked in the iOS system app picker. Counts only — iOS never
@@ -52,15 +55,16 @@ interface AppState {
   completeOnboarding: (userId?: string) => Promise<void>;
   hydrateOnboarding: (userId: string) => Promise<void>;
   updateSettings: (settings: Partial<UserSettings>) => void;
-  toggleBlockedApp: (appId: string) => void;
-  setSelectedApps: (appIds: string[]) => void;
   setAppSelection: (selection: BlockedAppSelection) => void;
   refreshAppSelection: () => Promise<BlockedAppSelection>;
   startPrayer: (triggeredBy?: string) => void;
-  completePrayer: () => void;
+  completePrayer: (userId?: string) => Promise<void>;
   triggerIntercept: (app: BlockedApp) => void;
   dismissIntercept: () => void;
-  resetForDemo: () => void;
+  /** Reads this account's stats and today's prayers. */
+  loadUserData: (userId: string) => Promise<void>;
+  /** Drops everything belonging to the signed-out account. */
+  resetUserData: () => void;
   loadPrayerSchedule: (userId: string) => Promise<void>;
 
   // New actions for Phase 2
@@ -83,76 +87,29 @@ const initialSettings: UserSettings = {
   graceDaysEnabled: true,
   maxGraceDays: 2,
   maxConsecutiveGraceDays: 1,
-  prayerSchedule: [
-    { id: '1', name: 'Morning Prayer', time: '07:00', duration: 5, enabled: true },
-    { id: '2', name: 'Noon Prayer', time: '12:00', duration: 5, enabled: true },
-    { id: '3', name: 'Evening Prayer', time: '18:00', duration: 5, enabled: true },
-    { id: '4', name: 'Night Prayer', time: '21:00', duration: 5, enabled: true },
-  ],
+  // Filled from the account once it loads.
+  prayerSchedule: [],
 };
 
 const initialStats: UserStats = {
-  currentStreak: 7,
-  longestStreak: 14,
-  bestStreak: 14,
-  totalPrayers: 89,
-  totalMinutes: 222,
-  weeklyPrayers: [3, 4, 2, 5, 4, 1, 2],
+  currentStreak: 0,
+  longestStreak: 0,
+  bestStreak: 0,
+  totalPrayers: 0,
+  totalMinutes: 0,
+  weeklyPrayers: [0, 0, 0, 0, 0, 0, 0],
   graceDaysUsed: [],
   consecutiveGraceDays: 0,
 };
-
-const initialBlockedApps: BlockedApp[] = defaultApps.map(app => ({
-  ...app,
-  isBlocked: ['instagram', 'tiktok', 'reddit'].includes(app.id),
-}));
-
-const initialTodaysPrayers: PrayerSession[] = [
-  {
-    id: '1',
-    startedAt: new Date(new Date().setHours(8, 42, 0)),
-    completedAt: new Date(new Date().setHours(8, 44, 0)),
-    duration: 120,
-    triggeredBy: 'instagram',
-    completed: true,
-    mode: 'silent',
-    intent: 'Find peace before starting my day',
-    tags: ['peace', 'focus'],
-  },
-  {
-    id: '2',
-    startedAt: new Date(new Date().setHours(12, 15, 0)),
-    completedAt: new Date(new Date().setHours(12, 16, 0)),
-    duration: 60,
-    triggeredBy: 'tiktok',
-    completed: true,
-    mode: 'scripture',
-    intent: 'Feeling stressed about work',
-    tags: ['stress', 'guidance'],
-  },
-  {
-    id: '3',
-    startedAt: new Date(new Date().setHours(15, 30, 0)),
-    completedAt: new Date(new Date().setHours(15, 32, 0)),
-    duration: 120,
-    triggeredBy: 'reddit',
-    completed: true,
-    mode: 'written',
-    journalEntry: 'Thank you for the blessings today. Help me stay focused on what matters.',
-    intent: 'Gratitude for today',
-    tags: ['gratitude', 'peace'],
-  },
-];
 
 export const useAppStore = create<AppState>((set, get) => ({
   isOnboarded: false,
   onboardingStatus: 'unknown',
   settings: initialSettings,
-  blockedApps: initialBlockedApps,
   appSelection: EMPTY_APP_SELECTION,
   scheduleLoadedFor: null,
   stats: initialStats,
-  todaysPrayers: initialTodaysPrayers,
+  todaysPrayers: [],
   currentPrayer: null,
   isInterceptActive: false,
   interceptedApp: null,
@@ -206,19 +163,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     settings: { ...state.settings, ...newSettings }
   })),
 
-  toggleBlockedApp: (appId) => set((state) => ({
-    blockedApps: state.blockedApps.map(app =>
-      app.id === appId ? { ...app, isBlocked: !app.isBlocked } : app
-    )
-  })),
-
-  setSelectedApps: (appIds) => set((state) => ({
-    blockedApps: state.blockedApps.map(app => ({
-      ...app,
-      isBlocked: appIds.includes(app.id)
-    }))
-  })),
-
   setAppSelection: (selection) => set({ appSelection: selection }),
 
   /**
@@ -244,7 +188,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ currentPrayer: newPrayer, isInterceptActive: false });
   },
 
-  completePrayer: () => {
+  completePrayer: async (userId) => {
     const { currentPrayer, todaysPrayers, stats } = get();
     if (currentPrayer) {
       const completedPrayer: PrayerSession = {
@@ -264,6 +208,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
         interceptedApp: null,
       });
+
+      if (!userId) return;
+      // The database keeps minutes.
+      const minutes = Math.floor(completedPrayer.duration / 60);
+      try {
+        await createPrayerSession(userId, { ...completedPrayer, duration: minutes });
+        await updateUserStatsAfterPrayer(userId, minutes, completedPrayer.completedAt!);
+      } catch (error) {
+        console.error('Error saving prayer session:', error);
+      }
     }
   },
 
@@ -464,23 +418,36 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ todaysScripture: scriptures[scriptureIndex] });
   },
 
-  resetForDemo: () => set({
-    isOnboarded: false,
-    // 'ready', not 'unknown': this is a deliberate local reset, so the router
-    // should act on it immediately instead of re-fetching the server flag
-    // (which still says true) and bouncing straight back to tabs.
-    onboardingStatus: 'ready',
+  loadUserData: async (userId) => {
+    try {
+      const [stats, sessions] = await Promise.all([
+        getUserStats(userId),
+        getTodaysPrayerSessions(userId),
+      ]);
+      const week = stats.weeklyPrayers;
+      set({
+        // The database counts the week from Sunday; the chart starts Monday.
+        stats: { ...stats, weeklyPrayers: [...week.slice(1), week[0]] },
+        todaysPrayers: sessions
+          .map((session) => ({ ...session, duration: session.duration * 60 }))
+          .reverse(),
+      });
+    } catch (error) {
+      console.error('Error loading user data:', error);
+    }
+  },
+
+  resetUserData: () => set({
     settings: initialSettings,
-    blockedApps: initialBlockedApps,
     appSelection: EMPTY_APP_SELECTION,
+    scheduleLoadedFor: null,
     stats: initialStats,
-    todaysPrayers: initialTodaysPrayers,
+    todaysPrayers: [],
     currentPrayer: null,
     isInterceptActive: false,
     interceptedApp: null,
     scriptureReflections: [],
     favoriteScriptures: [],
-    todaysScripture: scriptures[0],
     weeklyInsight: null,
   }),
 
