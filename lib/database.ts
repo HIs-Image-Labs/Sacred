@@ -268,6 +268,54 @@ export async function getPrayerSessions(
   })) as PrayerSession[];
 }
 
+/**
+ * The most Journey will read in one go.
+ *
+ * Twelve weeks at a handful of prayers a day is a few hundred rows, so this is
+ * headroom rather than a limit anyone should hit; it is here so a very old
+ * account cannot pull its whole history into memory.
+ */
+export const HISTORY_ROW_LIMIT = 1000;
+
+/**
+ * This account's prayer sessions from `since` onwards, oldest first.
+ *
+ * The Journey screen needs real per-day history for its heat map and its
+ * time-of-day breakdown, which the seven numbers in `user_stats.weekly_prayers`
+ * cannot give. Only the columns history needs are selected - journal entries
+ * and intents can be long, and nothing here reads them.
+ *
+ * The rows come back newest-first under the cap, so an account past the limit
+ * loses its oldest history rather than its most recent, and are reversed into
+ * chronological order because the badge rules read prayers in sequence.
+ */
+export async function getPrayerSessionsSince(
+  userId: string,
+  since: Date,
+  limit: number = HISTORY_ROW_LIMIT
+) {
+  const { data, error } = await supabase
+    .from('prayer_sessions')
+    .select('id, started_at, completed_at, duration, triggered_by, completed')
+    .eq('user_id', userId)
+    .gte('started_at', since.toISOString())
+    .order('started_at', { ascending: false })
+    .limit(limit);
+
+  if (error) throw error;
+
+  return (data ?? [])
+    .map((session) => ({
+      id: session.id,
+      startedAt: new Date(session.started_at),
+      completedAt: session.completed_at ? new Date(session.completed_at) : null,
+      duration: session.duration,
+      triggeredBy: session.triggered_by,
+      completed: session.completed,
+    }))
+    .reverse() as PrayerSession[];
+}
+
 export async function getTodaysPrayerSessions(userId: string) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
