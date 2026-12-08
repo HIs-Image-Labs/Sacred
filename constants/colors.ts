@@ -17,8 +17,10 @@ export const colors = {
   text: {
     primary: '#F5F5F5',
     secondary: '#A3A3A3',
-    tertiary: '#525252',
-    muted: '#525252', // legacy alias for tertiary
+    // #525252 sat at ~2.4:1 on the card surface — below WCAG AA for body text.
+    // #8A8A8A is ~5.3:1 on #141414 and still reads as the quietest tier.
+    tertiary: '#8A8A8A',
+    muted: '#8A8A8A', // legacy alias for tertiary
   },
 
   // Brand & semantic accents

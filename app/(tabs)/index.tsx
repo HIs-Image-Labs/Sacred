@@ -1,185 +1,131 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { StyleSheet, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { Card } from '@/components/ui/Card';
-import { ProgressRing } from '@/components/ui/ProgressRing';
-import { EncouragementText } from '@/components/home/EncouragementText';
-import { StreakCard } from '@/components/home/StreakCard';
-import { NextPrayer } from '@/components/home/NextPrayer';
-import { FloatingActionButton } from '@/components/ui/FloatingActionButton';
-import { QuickScheduleSheet } from '@/components/home/QuickScheduleSheet';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { HomeHeader } from '@/components/home/HomeHeader';
+import { PrayerFocusCard } from '@/components/home/PrayerFocusCard';
+import { RhythmCard } from '@/components/home/RhythmCard';
+import { ProtectionCard } from '@/components/home/ProtectionCard';
+import { ScriptureChip } from '@/components/home/ScriptureChip';
+import { DayTimeline } from '@/components/home/DayTimeline';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
-import { usePrayerStore } from '@/store/usePrayerStore';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useRefreshUserData } from '@/hooks/useRefreshUserData';
+import { countSelectedItems } from '@/services/iosScreenTime';
+import {
+  buildDayPlan,
+  getDailyScripture,
+  getFocus,
+  getProtectionSummary,
+} from '@/lib/home';
+
+/**
+ * A clock that re-renders the screen on an interval.
+ *
+ * One second while a prayer is running so the live timer moves; a slow tick
+ * otherwise, which is enough for a countdown shown in whole minutes.
+ */
+function useNow(intervalMs: number): Date {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+
+  return now;
+}
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { stats, todaysPrayers, settings, dismissIntercept, updateSettings } = useAppStore();
-  const { showLockScreen } = usePrayerStore();
-  const [showQuickSchedule, setShowQuickSchedule] = useState(false);
+  const stats = useAppStore((state) => state.stats);
+  const todaysPrayers = useAppStore((state) => state.todaysPrayers);
+  const settings = useAppStore((state) => state.settings);
+  const currentPrayer = useAppStore((state) => state.currentPrayer);
+  const appSelection = useAppStore((state) => state.appSelection);
+  const dismissIntercept = useAppStore((state) => state.dismissIntercept);
+  const refreshAppSelection = useAppStore((state) => state.refreshAppSelection);
+  const user = useAuthStore((state) => state.user);
+
   useRefreshUserData();
 
-  const todayCount = todaysPrayers.length;
-  const scheduledPrayersGoal = settings.prayerSchedule.filter(p => p.enabled).length;
+  // The native App Group is the source of truth for what is paused, and the
+  // user can change it from Settings, so re-read it whenever Home is shown.
+  useFocusEffect(
+    useCallback(() => {
+      void refreshAppSelection();
+    }, [refreshAppSelection])
+  );
 
-  const formatTime = (date: Date) => {
-    return date.toLocaleTimeString('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true,
-    });
-  };
+  const now = useNow(currentPrayer ? 1000 : 30_000);
 
-  const handlePrayNow = () => {
-    // Tapping "Pray Now" is a prayer the user chose to start, so nothing
-    // intercepted them. This used to fake an Instagram intercept, which made
-    // the modal claim an app had been blocked when none had.
+  const plan = useMemo(
+    () => buildDayPlan(settings.prayerSchedule, todaysPrayers, now),
+    [settings.prayerSchedule, todaysPrayers, now]
+  );
+
+  const focus = useMemo(() => getFocus(plan, now, currentPrayer), [plan, now, currentPrayer]);
+
+  const protection = useMemo(
+    () => getProtectionSummary(todaysPrayers, countSelectedItems(appSelection)),
+    [todaysPrayers, appSelection]
+  );
+
+  // Keyed to the calendar day so the verse is stable between clock ticks.
+  const dayKey = now.toDateString();
+  const scripture = useMemo(() => getDailyScripture(new Date(dayKey)), [dayKey]);
+
+  const startPrayer = useCallback(() => {
+    // Nothing intercepted the user here — they chose to pray — so clear any
+    // stale intercept before opening the prayer entry screen.
     dismissIntercept();
     router.push('/(modals)/intercept');
-  };
+  }, [dismissIntercept, router]);
 
-  const handleQuickScheduleSave = (time: string, name: string, repeatType: 'once' | 'daily') => {
-    if (repeatType === 'daily') {
-      const newId = (settings.prayerSchedule.length + 1).toString();
-      updateSettings({
-        prayerSchedule: [...settings.prayerSchedule, { id: newId, name, time, enabled: true, duration: 5 }],
-      });
-    }
-  };
+  const openSchedule = useCallback(() => {
+    router.push('/(modals)/prayer-schedule');
+  }, [router]);
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.title}>Sacred</Text>
-          <View style={styles.headerButtons}>
-            <TouchableOpacity style={styles.iconButton}>
-              <Ionicons name="notifications-outline" size={22} color={colors.text.secondary} />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.iconButton}>
-              <Ionicons name="settings-outline" size={22} color={colors.text.secondary} />
-            </TouchableOpacity>
-          </View>
-        </View>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <HomeHeader fullName={user?.user_metadata?.full_name} today={now} />
 
-        {/* Next Prayer */}
-        <NextPrayer prayerSchedule={settings.prayerSchedule} />
+        <PrayerFocusCard
+          focus={focus}
+          onPray={startPrayer}
+          onEditSchedule={openSchedule}
+          onResume={() => router.push('/(modals)/active-prayer')}
+        />
 
-        {/* Hero Card */}
-        <Card gradient={colors.gradient.brand} style={styles.heroCard}>
-          <View style={styles.heroContent}>
-            <Text style={styles.heroLabel}>Today's Prayers</Text>
-            <EncouragementText current={todayCount} goal={scheduledPrayersGoal} />
-            <View style={styles.progressContainer}>
-              <ProgressRing
-                progress={scheduledPrayersGoal > 0 ? todayCount / scheduledPrayersGoal : 0}
-                size={180}
-                strokeWidth={12}
-              >
-                <View style={styles.progressContent}>
-                  <Text style={styles.progressNumber}>{todayCount}</Text>
-                  <TouchableOpacity onPress={() => router.push('/(modals)/prayer-schedule')}>
-                    <Text style={styles.progressGoal}>
-                      of {scheduledPrayersGoal} {scheduledPrayersGoal === 1 ? 'prayer' : 'prayers'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </ProgressRing>
-            </View>
-          </View>
-        </Card>
-
-        {/* Streak Card */}
-        <StreakCard
+        <RhythmCard
+          keptCount={plan.keptCount}
+          scheduledCount={plan.scheduledCount}
           currentStreak={stats.currentStreak}
-          bestStreak={stats.bestStreak}
+          weeklyPrayers={stats.weeklyPrayers}
           consecutiveGraceDays={stats.consecutiveGraceDays}
           maxConsecutiveGraceDays={settings.maxConsecutiveGraceDays}
           graceDaysEnabled={settings.graceDaysEnabled}
+          today={now}
         />
 
-        {/* Quick Actions */}
-        <View style={styles.quickActions}>
-          <TouchableOpacity style={styles.actionCard} onPress={handlePrayNow}>
-            <View style={[styles.actionIcon, { backgroundColor: colors.accent.primaryLight }]}>
-              <Ionicons name="leaf-outline" size={24} color={colors.accent.primary} />
-            </View>
-            <Text style={styles.actionTitle}>Pray Now</Text>
-            <Text style={styles.actionSubtitle}>2 min</Text>
-          </TouchableOpacity>
+        <ProtectionCard summary={protection} onPress={() => router.push('/(tabs)/settings')} />
 
-          <TouchableOpacity
-            style={styles.actionCard}
-            onPress={() => {
-              const firstScheduledPrayer = settings.prayerSchedule.find(p => p.enabled);
-              showLockScreen(
-                firstScheduledPrayer?.name || 'Prayer Time',
-                firstScheduledPrayer?.selectedPrayerId,
-                firstScheduledPrayer?.id,
-                firstScheduledPrayer?.duration || 5
-              );
-            }}
-          >
-            <View style={[styles.actionIcon, { backgroundColor: colors.accent.primaryLight }]}>
-              <Ionicons name="shield-outline" size={24} color={colors.accent.primary} />
-            </View>
-            <Text style={styles.actionTitle}>Test Lock</Text>
-            <Text style={styles.actionSubtitle}>Try it</Text>
-          </TouchableOpacity>
+        <ScriptureChip scripture={scripture} />
 
-          <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/(tabs)/prayers')}>
-            <View style={[styles.actionIcon, { backgroundColor: colors.accent.primaryLight }]}>
-              <Ionicons name="book-outline" size={24} color={colors.accent.primary} />
-            </View>
-            <Text style={styles.actionTitle}>Scripture</Text>
-            <Text style={styles.actionSubtitle}>Daily verse</Text>
-          </TouchableOpacity>
-        </View>
+        <DayTimeline
+          plan={plan}
+          onPrayScheduled={startPrayer}
+          onAddPrayerTime={openSchedule}
+        />
 
-        {/* Today's Pauses */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Today's Pauses</Text>
-
-          {todaysPrayers.length === 0 ? (
-            <Card style={styles.emptyCard}>
-              <Text style={styles.emptyText}>No prayers yet today</Text>
-              <Text style={styles.emptySubtext}>Tap "Pray Now" to start</Text>
-            </Card>
-          ) : (
-            todaysPrayers.map((prayer) => {
-              return (
-                <View key={prayer.id} style={styles.prayerItem}>
-                  <View style={styles.prayerIcon}>
-                    <Ionicons name="leaf-outline" size={20} color={colors.text.secondary} />
-                  </View>
-                  <View style={styles.prayerInfo}>
-                    <Text style={styles.prayerTime}>{formatTime(prayer.startedAt)}</Text>
-                    <Text style={styles.prayerApp}>{prayer.triggeredBy || 'Manual'}</Text>
-                  </View>
-                  <Text style={styles.prayerDuration}>
-                    {Math.floor(prayer.duration / 60)} min
-                  </Text>
-                </View>
-              );
-            })
-          )}
-        </View>
+        <View style={styles.bottomSpacer} />
       </ScrollView>
-
-      <QuickScheduleSheet
-        isVisible={showQuickSchedule}
-        onClose={() => setShowQuickSchedule(false)}
-        onSave={handleQuickScheduleSave}
-      />
-
-      <FloatingActionButton
-        onPress={() => router.push('/(modals)/prayer-schedule')}
-        icon="time-outline"
-      />
     </SafeAreaView>
   );
 }
@@ -191,157 +137,11 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
+  },
+  scrollContent: {
     paddingHorizontal: 24,
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 10,
-    marginBottom: 24,
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: '700',
-    color: colors.text.primary,
-  },
-  headerButtons: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  iconButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 9999,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroCard: {
-    marginBottom: 24,
-    alignItems: 'center',
-  },
-  heroContent: {
-    alignItems: 'center',
-    width: '100%',
-  },
-  heroLabel: {
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.7)',
-    marginBottom: 12,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    fontWeight: '500',
-  },
-  progressContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  progressContent: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  progressNumber: {
-    fontSize: 48,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  progressGoal: {
-    fontSize: 15,
-    color: 'rgba(255,255,255,0.7)',
-    marginTop: 4,
-    textDecorationLine: 'underline',
-  },
-  quickActions: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 32,
-  },
-  actionCard: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 16,
-    alignItems: 'center',
-  },
-  actionIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  actionTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 2,
-  },
-  actionSubtitle: {
-    fontSize: 12,
-    color: colors.text.tertiary,
-  },
-  section: {
-    marginBottom: 32,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 16,
-  },
-  emptyCard: {
-    alignItems: 'center',
-    paddingVertical: 32,
-  },
-  emptyText: {
-    fontSize: 16,
-    color: colors.text.secondary,
-    marginBottom: 4,
-  },
-  emptySubtext: {
-    fontSize: 14,
-    color: colors.text.tertiary,
-  },
-  prayerItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
-  },
-  prayerIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-    overflow: 'hidden',
-  },
-  prayerInfo: {
-    flex: 1,
-  },
-  prayerTime: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: colors.text.primary,
-    marginBottom: 2,
-  },
-  prayerApp: {
-    fontSize: 13,
-    color: colors.text.tertiary,
-  },
-  prayerDuration: {
-    fontSize: 13,
-    color: colors.text.secondary,
+  bottomSpacer: {
+    height: 32,
   },
 });
