@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -12,7 +12,12 @@ import { Button } from '@/components/ui/Button';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
 import { useAuthStore } from '@/store/useAuthStore';
-import { updateUserSettings } from '@/lib/database';
+import {
+  createPrayerScheduleItem,
+  getPrayerSchedule,
+  updateUserSettings,
+} from '@/lib/database';
+import { buildScheduleForFrequency, shouldSeedSchedule } from '@/lib/onboarding';
 
 const AnimatedTouchable = Animated.createAnimatedComponent(TouchableOpacity);
 
@@ -56,6 +61,14 @@ function Option({ title, description, icon, isSelected, onSelect }: OptionProps)
     </>
   );
   
+  // One label for the whole row: a screen reader should hear the option and
+  // what it means as a single choice, not as three unrelated fragments.
+  const accessibility = {
+    accessibilityRole: 'radio' as const,
+    accessibilityLabel: `${title}. ${description}`,
+    accessibilityState: { selected: isSelected },
+  };
+
   if (isSelected) {
     return (
       <AnimatedTouchable
@@ -64,6 +77,7 @@ function Option({ title, description, icon, isSelected, onSelect }: OptionProps)
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
         activeOpacity={1}
+        {...accessibility}
       >
         <LinearGradient
           colors={colors.gradients.teal}
@@ -84,6 +98,7 @@ function Option({ title, description, icon, isSelected, onSelect }: OptionProps)
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       activeOpacity={1}
+      {...accessibility}
     >
       {content}
     </AnimatedTouchable>
@@ -92,10 +107,14 @@ function Option({ title, description, icon, isSelected, onSelect }: OptionProps)
 
 export default function FrequencyScreen() {
   const router = useRouter();
-  const { updateSettings, completeOnboarding } = useAppStore();
+  const { updateSettings, completeOnboarding, loadPrayerSchedule } = useAppStore();
   const userId = useAuthStore((state) => state.user?.id);
   const [selected, setSelected] = useState<'once' | 'few' | 'every'>('few');
-  const [saving, setSaving] = useState(false);
+  // A ref, not state, guards the setup handler: two taps in the same frame
+  // both read the pre-render value of a state flag, which is how a double-tap
+  // ran the whole setup twice and wrote the generated schedule twice over. The
+  // flag is never cleared — this handler leaves the screen for good.
+  const savingRef = useRef(false);
   
   const options = [
     {
@@ -118,11 +137,52 @@ export default function FrequencyScreen() {
     },
   ];
   
+  /**
+   * Turns the chosen rhythm into real prayer times on the account.
+   *
+   * Seeds only an account with no schedule at all — see shouldSeedSchedule for
+   * why replacing is never safe here. The inserts run one at a time on
+   * purpose: createPrayerScheduleItem derives sort_order from the highest row
+   * already stored, so parallel inserts would all read the same value and the
+   * schedule would come back in an arbitrary order.
+   *
+   * The store is then filled by loadPrayerSchedule rather than from the
+   * returned rows. It is the only writer of scheduleLoadedFor, which is what
+   * useShieldSync waits for before registering anything with iOS, and it
+   * re-reads the rows the server actually kept. That costs one extra read,
+   * once, at the end of onboarding.
+   */
+  const applyGeneratedSchedule = async (accountId: string) => {
+    try {
+      const existing = await getPrayerSchedule(accountId);
+
+      if (shouldSeedSchedule(existing)) {
+        for (const item of buildScheduleForFrequency(selected)) {
+          await createPrayerScheduleItem(accountId, {
+            name: item.name,
+            time: item.time,
+            duration: item.duration,
+            enabled: item.enabled,
+          });
+        }
+      }
+    } catch (error) {
+      // Onboarding still completes: the schedule screen can create these
+      // later, and trapping the user on this step over a dropped connection
+      // is worse than starting them with no prayer times.
+      console.error('Error creating the starting prayer schedule:', error);
+    }
+
+    // Runs even after a failed or partial write so the store reflects whatever
+    // the account really has. loadPrayerSchedule handles its own errors.
+    await loadPrayerSchedule(accountId);
+  };
+
   const handleSetup = async () => {
-    if (saving) {
+    if (savingRef.current) {
       return;
     }
-    setSaving(true);
+    savingRef.current = true;
 
     updateSettings({ frequency: selected });
 
@@ -136,8 +196,14 @@ export default function FrequencyScreen() {
       } catch (error) {
         console.error('Error saving prayer frequency:', error);
       }
+
+      await applyGeneratedSchedule(userId);
     }
 
+    // Last, and in this order: completeOnboarding flips the router into the
+    // tabs, so the schedule has to be in the store before it runs or Home
+    // renders "No prayer times yet" and the shield sync has nothing to
+    // register.
     await completeOnboarding(userId);
     router.replace('/(tabs)');
   };
