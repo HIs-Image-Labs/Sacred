@@ -28,8 +28,6 @@ import {
     EMPTY_APP_SELECTION,
     applyShield,
     removeShield,
-    setShieldActive,
-    setPrayerSessionActive,
     schedulePrayerShields as scheduleIOSPrayerShields,
     stopPrayerMonitoring as stopIOSMonitoring,
     initializeIOSScreenTime,
@@ -231,16 +229,6 @@ export async function applyAppShield(): Promise<boolean> {
 }
 
 /**
- * iOS only: Mark a schedule's shield as active (call when prayer session starts)
- */
-export async function markShieldActive(scheduleId: string): Promise<boolean> {
-    if (Platform.OS === 'ios') {
-        return await setShieldActive(scheduleId);
-    }
-    return false;
-}
-
-/**
  * iOS only: Remove shield for the completed schedule.
  * Fully unblocks apps only when all concurrent schedules are done.
  */
@@ -251,18 +239,6 @@ export async function removeAppShield(scheduleId: string): Promise<boolean> {
     console.warn('removeAppShield is iOS-only');
     return false;
 }
-
-/**
- * iOS only: Write prayer_session_active flag so ShieldConfigurationExtension
- * shows "Prayer in progress" vs "Time to Pray" UI state.
- */
-export async function setAppPrayerSessionActive(active: boolean): Promise<boolean> {
-    if (Platform.OS === 'ios') {
-        return await setPrayerSessionActive(active);
-    }
-    return false;
-}
-
 
 /**
  * Get platform-specific info

@@ -12,7 +12,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '@/constants/colors';
-import { useRouter } from 'expo-router';
 
 interface PrayerLockScreenProps {
   visible: boolean;
@@ -34,7 +33,6 @@ export function PrayerLockScreen({
   duration = 5, // Default 5 minutes
 }: PrayerLockScreenProps) {
   const [timeLeft, setTimeLeft] = useState(duration * 60); // Convert minutes to seconds
-  const router = useRouter();
 
   // Update timeLeft when duration changes
   useEffect(() => {
@@ -65,7 +63,6 @@ export function PrayerLockScreen({
 
   const handleStartPrayer = () => {
     onStartPrayer();
-    router.push('/prayer-session');
   };
 
   return (

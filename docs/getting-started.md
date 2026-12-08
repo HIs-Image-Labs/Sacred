@@ -15,12 +15,8 @@ Sacred now has **PrayScreen-exact behavior on BOTH iOS and Android**!
 # 1. Generate native folders
 npx expo prebuild --clean
 
-# 2. Copy native files
-# Android
+# 2. Copy native files (Android only; iOS files are copied by prebuild)
 node scripts/copy-native-prayer-files.js
-
-# iOS
-node scripts/copy-ios-native-files.js
 
 # 3. Build and run
 npx expo run:android
@@ -80,7 +76,8 @@ See [platform/ios-screen-time.md](platform/ios-screen-time.md) for full iOS setu
 **iOS Native:**
 - `ios-native/prayer/PrayerScreenTimeManager.swift` - Screen Time manager
 - `ios-native/prayer/PrayerScreenTimeManager.m` - Objective-C bridge
-- `ios-native/prayer/PrayerActivityMonitor.swift` - Auto shield trigger
+- `ios-native/shared/` - Blocking rules shared with the extensions
+- `ios-native/extensions/` - Auto block trigger and block screen
 
 **Android Native:**
 - `android-native/prayer/*.java` - Native modules (4 files)

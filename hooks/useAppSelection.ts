@@ -9,6 +9,7 @@ import {
     describeSelection,
     isScreenTimeAvailable,
     requestScreenTimeAuthorization,
+    schedulePrayerShields,
     selectAppsToBlock,
 } from '@/services/iosScreenTime';
 import { useAppStore } from '@/store/useAppStore';
@@ -90,6 +91,12 @@ export function useAppSelection() {
             }
 
             const result = await selectAppsToBlock();
+
+            // Schedules registered before access was granted were refused.
+            const { scheduleLoadedFor, settings } = useAppStore.getState();
+            if (scheduleLoadedFor) {
+                await schedulePrayerShields(settings.prayerSchedule);
+            }
 
             if (result.cancelled) {
                 // The native side still returns the stored selection on cancel,

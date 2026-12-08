@@ -62,9 +62,8 @@ describe('iosScreenTime without the native module', () => {
             service.EMPTY_APP_SELECTION
         );
         await expect(service.applyShield()).resolves.toBe(false);
-        await expect(service.setShieldActive('p1')).resolves.toBe(false);
+        await expect(service.getActivePrayer()).resolves.toBeNull();
         await expect(service.removeShield('p1')).resolves.toBe(false);
-        await expect(service.setPrayerSessionActive(true)).resolves.toBe(false);
         await expect(service.schedulePrayerShields(PRAYER_SCHEDULE)).resolves.toBe(false);
         await expect(service.stopPrayerMonitoring()).resolves.toBe(false);
         await expect(service.initializeIOSScreenTime(PRAYER_SCHEDULE)).resolves.toBe(false);
@@ -74,7 +73,7 @@ describe('iosScreenTime without the native module', () => {
         await service.checkScreenTimeAuthorization();
         await service.schedulePrayerShields(PRAYER_SCHEDULE);
         await service.initializeIOSScreenTime(PRAYER_SCHEDULE);
-        await service.setShieldActive('p1');
+        await service.getActivePrayer();
 
         expect(errorSpy).not.toHaveBeenCalled();
 
@@ -92,9 +91,8 @@ describe('iosScreenTime with the native module present', () => {
 
         const native = {
             checkScreenTimeAuthorization: jest.fn().mockResolvedValue('approved'),
-            setShieldActive: jest.fn().mockResolvedValue(true),
+            getActivePrayer: jest.fn().mockResolvedValue(null),
             removeShield: jest.fn().mockResolvedValue(true),
-            setPrayerSessionActive: jest.fn().mockResolvedValue(true),
         };
         const { NativeModules } = require('react-native');
         NativeModules.PrayerScreenTimeManager = native;
@@ -106,14 +104,12 @@ describe('iosScreenTime with the native module present', () => {
 
         // These three were declared in the TS interface and called from
         // prayerInterruption.ts but had no native implementation at all.
-        await expect(service.setShieldActive('p1')).resolves.toBe(true);
-        expect(native.setShieldActive).toHaveBeenCalledWith('p1');
+        await expect(service.getActivePrayer()).resolves.toBeNull();
+        expect(native.getActivePrayer).toHaveBeenCalled();
 
         await expect(service.removeShield('p1')).resolves.toBe(true);
         expect(native.removeShield).toHaveBeenCalledWith('p1');
 
-        await expect(service.setPrayerSessionActive(true)).resolves.toBe(true);
-        expect(native.setPrayerSessionActive).toHaveBeenCalledWith(true);
 
         delete NativeModules.PrayerScreenTimeManager;
     });

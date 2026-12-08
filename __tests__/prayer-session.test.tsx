@@ -8,13 +8,12 @@
  */
 
 import React from 'react';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 
 // --- Mocks ---
 
 jest.mock('@/services/prayerInterruption', () => ({
   removeAppShield: jest.fn().mockResolvedValue(true),
-  setAppPrayerSessionActive: jest.fn().mockResolvedValue(true),
 }));
 
 jest.mock('@/lib/database', () => ({
@@ -29,8 +28,12 @@ jest.mock('@/store/usePrayerStore', () => ({
     currentScheduleName: 'Morning Prayer',
     currentScheduleId: 'schedule-1',
     currentPrayerId: null,
+    currentDuration: mockDuration,
   }),
 }));
+
+// Minutes the scheduled prayer requires. 0 leaves the button unlocked.
+let mockDuration = 0;
 
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: jest.fn(),
@@ -51,7 +54,7 @@ jest.mock('@expo/vector-icons', () => ({
 // --- Tests ---
 
 import PrayerSession from '@/app/prayer-session';
-import { removeAppShield, setAppPrayerSessionActive } from '@/services/prayerInterruption';
+import { removeAppShield } from '@/services/prayerInterruption';
 import { createPrayerSession, updateUserStatsAfterPrayer } from '@/lib/database';
 import { useAuthStore } from '@/store/useAuthStore';
 
@@ -62,6 +65,34 @@ describe('PrayerSession — core mechanic wiring', () => {
     jest.clearAllMocks();
     // Default: authenticated user
     mockUseAuthStore.mockReturnValue({ user: { id: 'user-123' } });
+    mockDuration = 0;
+  });
+
+  describe('pray to unlock', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      mockDuration = 2;
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('keeps apps blocked until the prayer has run its set length', async () => {
+      const { getByText } = render(<PrayerSession />);
+
+      act(() => jest.advanceTimersByTime(60_000));
+      fireEvent.press(getByText('Keep praying · 1:00'));
+
+      expect(createPrayerSession).not.toHaveBeenCalled();
+      expect(removeAppShield).not.toHaveBeenCalled();
+    });
+
+    it('unlocks once the set length has passed', async () => {
+      const { getByText } = render(<PrayerSession />);
+
+      act(() => jest.advanceTimersByTime(120_000));
+      fireEvent.press(getByText('Complete Prayer'));
+
+      await waitFor(() => expect(removeAppShield).toHaveBeenCalledWith('schedule-1'));
+    });
   });
 
   it('calls removeAppShield(scheduleId) and saves session when prayer is completed', async () => {
@@ -80,8 +111,6 @@ describe('PrayerSession — core mechanic wiring', () => {
       // Apps unblocked with the correct scheduleId
       expect(removeAppShield).toHaveBeenCalledWith('schedule-1');
 
-      // Shield extension notified that session is over
-      expect(setAppPrayerSessionActive).toHaveBeenCalledWith(false);
     });
   });
 

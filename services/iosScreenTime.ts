@@ -5,6 +5,12 @@ import {
     PrayerScheduleItem,
 } from '@/types';
 
+export interface ActivePrayer {
+    scheduleId: string;
+    name: string;
+    duration: number;
+}
+
 interface PrayerScreenTimeManager {
     requestScreenTimeAuthorization(): Promise<boolean>;
     checkScreenTimeAuthorization(): Promise<'notDetermined' | 'denied' | 'approved' | 'unknown'>;
@@ -12,12 +18,10 @@ interface PrayerScreenTimeManager {
     getBlockedAppSelection(): Promise<BlockedAppSelection>;
     clearBlockedAppSelection(): Promise<BlockedAppSelection>;
     applyShield(appTokens: string[]): Promise<boolean>;
-    // scheduleId-aware: marks schedule active in active_shields App Group dict
-    setShieldActive(scheduleId: string): Promise<boolean>;
-    // scheduleId-aware: only fully removes shields when all active_shields entries are completed/expired
+    // Records the prayer as prayed and unblocks unless another window is open
     removeShield(scheduleId: string): Promise<boolean>;
-    // Writes prayer_session_active flag to App Group so ShieldConfigurationExtension shows correct UI
-    setPrayerSessionActive(active: boolean): Promise<boolean>;
+    // The unprayed window blocking apps right now
+    getActivePrayer(): Promise<ActivePrayer | null>;
     schedulePrayerShields(prayerSchedule: PrayerScheduleItem[]): Promise<boolean>;
     stopAllPrayerMonitoring(): Promise<boolean>;
 }
@@ -263,29 +267,29 @@ export async function applyShield(appTokens: string[] = []): Promise<boolean> {
 }
 
 /**
- * Mark a schedule's shield as active in the App Group active_shields dict (iOS only)
+ * The prayer window blocking apps right now, if any (iOS only).
  */
-export async function setShieldActive(scheduleId: string): Promise<boolean> {
+export async function getActivePrayer(): Promise<ActivePrayer | null> {
     if (Platform.OS !== 'ios') {
-        return false;
+        return null;
     }
 
     const native = requireNativeModule();
     if (!native) {
-        return false;
+        return null;
     }
 
     try {
-        return await native.setShieldActive(scheduleId);
+        return (await native.getActivePrayer()) ?? null;
     } catch (error) {
-        console.warn('Could not mark the shield active:', error);
-        return false;
+        console.warn('Could not read the active prayer:', error);
+        return null;
     }
 }
 
 /**
  * Remove shield for a completed schedule (iOS only).
- * Shields fully unblock only when all active_shields entries are completed or expired.
+ * Apps stay blocked while another unprayed window is open.
  */
 export async function removeShield(scheduleId: string): Promise<boolean> {
     if (Platform.OS !== 'ios') {
@@ -302,28 +306,6 @@ export async function removeShield(scheduleId: string): Promise<boolean> {
     } catch (error) {
         // Logged loudly: a shield that fails to lift leaves apps blocked.
         console.error('Error removing shield:', error);
-        return false;
-    }
-}
-
-/**
- * Write prayer_session_active to App Group UserDefaults (iOS only).
- * ShieldConfigurationExtension reads this to show "Prayer in progress" vs "Time to Pray" UI.
- */
-export async function setPrayerSessionActive(active: boolean): Promise<boolean> {
-    if (Platform.OS !== 'ios') {
-        return false;
-    }
-
-    const native = requireNativeModule();
-    if (!native) {
-        return false;
-    }
-
-    try {
-        return await native.setPrayerSessionActive(active);
-    } catch (error) {
-        console.warn('Could not update the prayer session flag:', error);
         return false;
     }
 }

@@ -15,11 +15,11 @@ import { usePrayerStore } from '@/store/usePrayerStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { UserPrayer } from '@/types';
 import { createPrayerSession, updateUserStatsAfterPrayer, getUserPrayerById } from '@/lib/database';
-import { removeAppShield, setAppPrayerSessionActive } from '@/services/prayerInterruption';
+import { removeAppShield } from '@/services/prayerInterruption';
 
 export default function PrayerSession() {
   const router = useRouter();
-  const { hideLockScreen, currentScheduleName, currentScheduleId, currentPrayerId } = usePrayerStore();
+  const { hideLockScreen, currentScheduleName, currentScheduleId, currentPrayerId, currentDuration } = usePrayerStore();
   const { user } = useAuthStore();
 
   const [startTime] = useState(new Date());
@@ -30,9 +30,6 @@ export default function PrayerSession() {
   const [selectedPrayer, setSelectedPrayer] = useState<UserPrayer | null>(null);
 
   useEffect(() => {
-    // Signal to ShieldConfigurationExtension that prayer is in progress
-    setAppPrayerSessionActive(true);
-
     const interval = setInterval(() => {
       const elapsed = Math.floor((Date.now() - startTime.getTime()) / 1000);
       setElapsedTime(elapsed);
@@ -57,6 +54,13 @@ export default function PrayerSession() {
     };
     fetchPrayer();
   }, [currentPrayerId]);
+
+  // Leaving by any route, including swipe-back, ends the session.
+  useEffect(() => () => hideLockScreen(), []);
+
+  // A scheduled prayer unlocks apps only after its set length.
+  const requiredSeconds = currentScheduleId ? currentDuration * 60 : 0;
+  const remainingSeconds = Math.max(requiredSeconds - elapsedTime, 0);
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -90,7 +94,6 @@ export default function PrayerSession() {
       if (currentScheduleId) {
         await removeAppShield(currentScheduleId);
       }
-      await setAppPrayerSessionActive(false);
 
       setIsComplete(true);
 
@@ -104,14 +107,12 @@ export default function PrayerSession() {
       if (currentScheduleId) {
         await removeAppShield(currentScheduleId).catch(() => {});
       }
-      await setAppPrayerSessionActive(false).catch(() => {});
       setSaveError(true);
     }
   };
 
   const handleSkip = async () => {
     // Shield stays on — user chose to exit without praying
-    await setAppPrayerSessionActive(false).catch(() => {});
     hideLockScreen();
     router.back();
   };
@@ -121,7 +122,6 @@ export default function PrayerSession() {
     if (currentScheduleId) {
       await removeAppShield(currentScheduleId).catch(() => {});
     }
-    await setAppPrayerSessionActive(false).catch(() => {});
     hideLockScreen();
     router.back();
   };
@@ -271,14 +271,19 @@ export default function PrayerSession() {
 
           {/* Complete Button */}
           <Pressable
-            style={styles.completeButton}
+            style={[styles.completeButton, remainingSeconds > 0 && styles.completeButtonLocked]}
             onPress={handleCompletePrayer}
+            disabled={remainingSeconds > 0}
           >
             <LinearGradient
               colors={['#fff', '#f0f0f0']}
               style={styles.completeButtonGradient}
             >
-              <Text style={styles.completeButtonText}>Complete Prayer</Text>
+              <Text style={styles.completeButtonText}>
+                {remainingSeconds > 0
+                  ? `Keep praying · ${formatTime(remainingSeconds)}`
+                  : 'Complete Prayer'}
+              </Text>
               <Ionicons name="checkmark" size={24} color={colors.primary} />
             </LinearGradient>
           </Pressable>
@@ -415,6 +420,9 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
     marginTop: 'auto',
+  },
+  completeButtonLocked: {
+    opacity: 0.6,
   },
   completeButtonGradient: {
     flexDirection: 'row',

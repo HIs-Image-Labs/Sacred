@@ -17,7 +17,28 @@ const { withPodfile } = require('@expo/config-plugins');
 //  - fmt is deliberately excluded from that pin: Xcode 26's Clang cannot
 //    compile fmt's consteval-based format-string checks, so fmt instead gets
 //    FMT_USE_CONSTEVAL=0 and a source patch (see below).
-const POST_INSTALL_BLOCK = `    # Fix for Firebase + FBSDK compatibility
+const POST_INSTALL_BLOCK = `    # Xcode 27 refuses to build a target whose IPHONEOS_DEPLOYMENT_TARGET is
+    # below 15.0, and several transitive pods (GoogleSignIn, AppAuth,
+    # PromisesObjC, GTMSessionFetcher, GoogleUtilities, GTMAppAuth and the
+    # RNCAsyncStorage resource bundle) still declare 9.0-12.0. Clamp every pod
+    # target, and the generated Pods project itself, to the app's own minimum.
+    min_ios = '16.0'
+    installer.pods_project.build_configurations.each do |config|
+      current = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+      if current.nil? || current.to_f < min_ios.to_f
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = min_ios
+      end
+    end
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |config|
+        current = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+        if current.nil? || current.to_f < min_ios.to_f
+          config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = min_ios
+        end
+      end
+    end
+
+    # Fix for Firebase + FBSDK compatibility
     # fmt is excluded: Xcode 26's Clang fails to compile fmt's consteval-based
     # format-string checks (fmtlib upstream issue), so fmt gets its own
     # FMT_USE_CONSTEVAL=0 override below instead of the c++17 downgrade.
@@ -71,6 +92,10 @@ const POST_INSTALL_BLOCK = `    # Fix for Firebase + FBSDK compatibility
           "// Detect consteval, C++20 constexpr extensions and std::is_constant_evaluated.\\n",
           "// Detect consteval, C++20 constexpr extensions and std::is_constant_evaluated.\\n#ifndef FMT_USE_CONSTEVAL\\n"
         ).sub("#endif\\n#if FMT_USE_CONSTEVAL\\n", "#endif\\n#endif\\n#if FMT_USE_CONSTEVAL\\n")
+        # fmt's headers arrive mode 444 from the CocoaPods cache, so the
+        # write below fails with EACCES on a clean install. Make it writable
+        # first; Pods/ is regenerated anyway.
+        File.chmod(0644, fmt_header)
         File.write(fmt_header, contents.sub(unguarded, guarded))
       end
     end`;
