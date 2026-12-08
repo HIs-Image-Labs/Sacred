@@ -19,6 +19,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.eidos.sacred-mobile-app",
+      "buildNumber": "1",
       "infoPlist": {
         "CFBundleURLTypes": [
           {
