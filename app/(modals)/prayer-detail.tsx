@@ -17,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors } from '@/constants/colors';
 import { useAuthStore } from '@/store/useAuthStore';
 import { UserPrayer, PrayerCollection } from '@/types';
+import { PrayerDraft, getCollectionColor, hasUnsavedPrayerChanges } from '@/lib/prayers';
 import {
     getUserPrayerById,
     createUserPrayer,
@@ -24,6 +25,12 @@ import {
     deleteUserPrayer,
     getPrayerCollections,
 } from '@/lib/database';
+
+/**
+ * Longest prayer the editor accepts. The column is unbounded text, but an
+ * unbounded input accepts a paste nothing downstream can render sensibly.
+ */
+const FULL_TEXT_LIMIT = 5000;
 
 export default function PrayerDetailScreen() {
     const router = useRouter();
@@ -44,9 +51,28 @@ export default function PrayerDetailScreen() {
     const [collections, setCollections] = useState<PrayerCollection[]>([]);
     const [showCollectionPicker, setShowCollectionPicker] = useState(false);
 
+    /**
+     * The form as it was last saved — the baseline the close button compares
+     * against. An empty draft for a new prayer, so typing anything counts as
+     * work worth protecting.
+     */
+    const [savedDraft, setSavedDraft] = useState<PrayerDraft>({
+        title: '',
+        excerpt: '',
+        fullText: '',
+        collectionId: undefined,
+        isFavorite: false,
+    });
+
     useEffect(() => {
         const fetchData = async () => {
-            if (!user?.id) return;
+            // Without a session there is nothing to load and nothing that could
+            // be saved. Clearing the loading flag matters: the loading view has
+            // no close button, so leaving it up traps the user in the modal.
+            if (!user?.id) {
+                setIsLoading(false);
+                return;
+            }
 
             try {
                 // Fetch collections
@@ -61,6 +87,13 @@ export default function PrayerDetailScreen() {
                     setFullText(prayer.fullText || '');
                     setCollectionId(prayer.collectionId);
                     setIsFavorite(prayer.isFavorite);
+                    setSavedDraft({
+                        title: prayer.title,
+                        excerpt: prayer.excerpt,
+                        fullText: prayer.fullText || '',
+                        collectionId: prayer.collectionId,
+                        isFavorite: prayer.isFavorite,
+                    });
                 }
             } catch (error) {
                 console.error('Error fetching data:', error);
@@ -120,6 +153,32 @@ export default function PrayerDetailScreen() {
         }
     };
 
+    /**
+     * Closing the editor discards whatever is on screen, which for a prayer
+     * someone has just written is destructive and irreversible. Ask first —
+     * but only when there is actually something to lose, so the common case of
+     * opening a prayer and closing it again stays a single tap.
+     */
+    const handleClose = () => {
+        const isDirty = hasUnsavedPrayerChanges(savedDraft, {
+            title,
+            excerpt,
+            fullText,
+            collectionId,
+            isFavorite,
+        });
+
+        if (!isDirty) {
+            router.back();
+            return;
+        }
+
+        Alert.alert('Discard changes?', 'Your edits to this prayer have not been saved.', [
+            { text: 'Keep editing', style: 'cancel' },
+            { text: 'Discard', style: 'destructive', onPress: () => router.back() },
+        ]);
+    };
+
     const handleDelete = () => {
         if (!prayerId) return;
 
@@ -150,15 +209,7 @@ export default function PrayerDetailScreen() {
         return collections.find((c) => c.id === collectionId);
     };
 
-    if (isLoading) {
-        return (
-            <SafeAreaView style={styles.container}>
-                <View style={styles.loadingContainer}>
-                    <ActivityIndicator size="large" color={colors.accent.teal} />
-                </View>
-            </SafeAreaView>
-        );
-    }
+    const isSignedIn = Boolean(user?.id);
 
     return (
         <SafeAreaView style={styles.container}>
@@ -166,25 +217,60 @@ export default function PrayerDetailScreen() {
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={styles.keyboardView}
             >
-                {/* Header */}
+                {/* Header — rendered in every state, so the way out is always
+                    on screen even while the prayer is still loading. */}
                 <View style={styles.header}>
-                    <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+                    <TouchableOpacity
+                        onPress={handleClose}
+                        style={styles.backButton}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close"
+                    >
                         <Ionicons name="close" size={24} color={colors.text.primary} />
                     </TouchableOpacity>
                     <Text style={styles.headerTitle}>{isNew ? 'New Prayer' : 'Edit Prayer'}</Text>
-                    <TouchableOpacity
-                        onPress={handleSave}
-                        style={styles.saveButton}
-                        disabled={isSaving}
-                    >
-                        {isSaving ? (
-                            <ActivityIndicator size="small" color={colors.accent.teal} />
-                        ) : (
-                            <Text style={styles.saveButtonText}>Save</Text>
-                        )}
-                    </TouchableOpacity>
+                    {isSignedIn ? (
+                        <TouchableOpacity
+                            onPress={handleSave}
+                            style={styles.saveButton}
+                            disabled={isSaving}
+                            accessibilityRole="button"
+                            accessibilityLabel="Save prayer"
+                            accessibilityState={{ disabled: isSaving }}
+                        >
+                            {isSaving ? (
+                                <ActivityIndicator size="small" color={colors.accent.primary} />
+                            ) : (
+                                <Text style={styles.saveButtonText}>Save</Text>
+                            )}
+                        </TouchableOpacity>
+                    ) : (
+                        // Keeps the title centred without offering a save that
+                        // could not succeed.
+                        <View style={styles.saveButton} />
+                    )}
                 </View>
 
+                {isLoading ? (
+                    <View style={styles.loadingContainer}>
+                        <ActivityIndicator size="large" color={colors.accent.primary} />
+                    </View>
+                ) : !isSignedIn ? (
+                    <View style={styles.signedOutContainer}>
+                        <Text style={styles.signedOutTitle}>Sign in to edit your prayers</Text>
+                        <Text style={styles.signedOutText}>
+                            Prayers are saved to your account, so this editor needs a session.
+                        </Text>
+                        <TouchableOpacity
+                            style={styles.signedOutButton}
+                            onPress={() => router.push('/(onboarding)/sign-in')}
+                            accessibilityRole="button"
+                            accessibilityLabel="Sign in"
+                        >
+                            <Text style={styles.signedOutButtonText}>Sign in</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : (
                 <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
                     {/* Title Input */}
                     <View style={styles.inputGroup}>
@@ -194,8 +280,9 @@ export default function PrayerDetailScreen() {
                             value={title}
                             onChangeText={setTitle}
                             placeholder="e.g., Morning Offering"
-                            placeholderTextColor={colors.text.muted}
+                            placeholderTextColor={colors.text.tertiary}
                             maxLength={100}
+                            accessibilityLabel="Prayer title"
                         />
                     </View>
 
@@ -210,10 +297,11 @@ export default function PrayerDetailScreen() {
                             value={excerpt}
                             onChangeText={setExcerpt}
                             placeholder="Lord, I offer you this day..."
-                            placeholderTextColor={colors.text.muted}
+                            placeholderTextColor={colors.text.tertiary}
                             multiline
                             numberOfLines={3}
                             maxLength={200}
+                            accessibilityLabel="Prayer excerpt"
                         />
                         <Text style={styles.charCount}>{excerpt.length}/200</Text>
                     </View>
@@ -229,11 +317,16 @@ export default function PrayerDetailScreen() {
                             value={fullText}
                             onChangeText={setFullText}
                             placeholder="Write the complete prayer here..."
-                            placeholderTextColor={colors.text.muted}
+                            placeholderTextColor={colors.text.tertiary}
                             multiline
                             numberOfLines={6}
                             textAlignVertical="top"
+                            maxLength={FULL_TEXT_LIMIT}
+                            accessibilityLabel="Full prayer text"
                         />
+                        <Text style={styles.charCount}>
+                            {fullText.length}/{FULL_TEXT_LIMIT}
+                        </Text>
                     </View>
 
                     {/* Collection Picker */}
@@ -242,6 +335,9 @@ export default function PrayerDetailScreen() {
                         <TouchableOpacity
                             style={styles.pickerButton}
                             onPress={() => setShowCollectionPicker(!showCollectionPicker)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Collection: ${getSelectedCollection()?.name || 'None'}`}
+                            accessibilityState={{ expanded: showCollectionPicker }}
                         >
                             <Text style={styles.pickerButtonText}>
                                 {getSelectedCollection()?.name || 'None'}
@@ -264,6 +360,9 @@ export default function PrayerDetailScreen() {
                                         setCollectionId(undefined);
                                         setShowCollectionPicker(false);
                                     }}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="No collection"
+                                    accessibilityState={{ selected: !collectionId }}
                                 >
                                     <Text
                                         style={[
@@ -285,6 +384,9 @@ export default function PrayerDetailScreen() {
                                             setCollectionId(collection.id);
                                             setShowCollectionPicker(false);
                                         }}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={collection.name}
+                                        accessibilityState={{ selected: collectionId === collection.id }}
                                     >
                                         <View
                                             style={[
@@ -310,12 +412,15 @@ export default function PrayerDetailScreen() {
                     <TouchableOpacity
                         style={styles.favoriteRow}
                         onPress={() => setIsFavorite(!isFavorite)}
+                        accessibilityRole="switch"
+                        accessibilityLabel="Favorite"
+                        accessibilityState={{ checked: isFavorite }}
                     >
                         <View style={styles.favoriteInfo}>
                             <Ionicons
                                 name={isFavorite ? 'heart' : 'heart-outline'}
                                 size={24}
-                                color={isFavorite ? '#EC4899' : colors.text.secondary}
+                                color={isFavorite ? colors.accent.destructive : colors.text.secondary}
                             />
                             <Text style={styles.favoriteLabel}>Favorite</Text>
                         </View>
@@ -333,28 +438,23 @@ export default function PrayerDetailScreen() {
 
                     {/* Delete Button */}
                     {!isNew && (
-                        <TouchableOpacity style={styles.deleteButton} onPress={handleDelete}>
-                            <Ionicons name="trash-outline" size={20} color="#EF4444" />
+                        <TouchableOpacity
+                            style={styles.deleteButton}
+                            onPress={handleDelete}
+                            accessibilityRole="button"
+                            accessibilityLabel="Delete prayer"
+                        >
+                            <Ionicons name="trash-outline" size={20} color={colors.accent.destructive} />
                             <Text style={styles.deleteButtonText}>Delete Prayer</Text>
                         </TouchableOpacity>
                     )}
 
                     <View style={styles.bottomPadding} />
                 </ScrollView>
+                )}
             </KeyboardAvoidingView>
         </SafeAreaView>
     );
-}
-
-function getCollectionColor(colorKey: string): string {
-    const colorMap: Record<string, string> = {
-        teal: colors.accent.teal,
-        purple: colors.accent.purple,
-        amber: colors.accent.amber,
-        blue: '#3B82F6',
-        pink: '#EC4899',
-    };
-    return colorMap[colorKey] || colors.accent.teal;
 }
 
 const styles = StyleSheet.create({
@@ -369,6 +469,36 @@ const styles = StyleSheet.create({
         flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    signedOutContainer: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 40,
+    },
+    signedOutTitle: {
+        fontSize: 20,
+        fontWeight: '600',
+        color: colors.text.primary,
+        textAlign: 'center',
+    },
+    signedOutText: {
+        fontSize: 14,
+        color: colors.text.secondary,
+        textAlign: 'center',
+        marginTop: 8,
+    },
+    signedOutButton: {
+        marginTop: 24,
+        paddingHorizontal: 28,
+        paddingVertical: 14,
+        borderRadius: 12,
+        backgroundColor: colors.accent.primary,
+    },
+    signedOutButtonText: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#FFFFFF',
     },
     header: {
         flexDirection: 'row',
@@ -399,7 +529,7 @@ const styles = StyleSheet.create({
     saveButtonText: {
         fontSize: 16,
         fontWeight: '600',
-        color: colors.accent.teal,
+        color: colors.accent.primary,
     },
     content: {
         flex: 1,
@@ -416,7 +546,7 @@ const styles = StyleSheet.create({
     },
     labelHint: {
         fontSize: 13,
-        color: colors.text.muted,
+        color: colors.text.tertiary,
         marginBottom: 10,
     },
     input: {
@@ -438,7 +568,7 @@ const styles = StyleSheet.create({
     },
     charCount: {
         fontSize: 12,
-        color: colors.text.muted,
+        color: colors.text.tertiary,
         textAlign: 'right',
         marginTop: 4,
     },
@@ -480,7 +610,7 @@ const styles = StyleSheet.create({
         color: colors.text.primary,
     },
     pickerOptionTextActive: {
-        color: colors.accent.teal,
+        color: colors.accent.primary,
         fontWeight: '500',
     },
     collectionDot: {
@@ -513,13 +643,13 @@ const styles = StyleSheet.create({
         height: 24,
         borderRadius: 6,
         borderWidth: 2,
-        borderColor: colors.text.muted,
+        borderColor: colors.text.tertiary,
         alignItems: 'center',
         justifyContent: 'center',
     },
     checkboxActive: {
-        backgroundColor: colors.accent.teal,
-        borderColor: colors.accent.teal,
+        backgroundColor: colors.accent.primary,
+        borderColor: colors.accent.primary,
     },
     deleteButton: {
         flexDirection: 'row',
@@ -533,7 +663,7 @@ const styles = StyleSheet.create({
     deleteButtonText: {
         fontSize: 15,
         fontWeight: '500',
-        color: '#EF4444',
+        color: colors.accent.destructive,
     },
     bottomPadding: {
         height: 40,
