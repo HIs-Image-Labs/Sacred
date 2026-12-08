@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors } from '@/constants/colors';
 import { useAuthStore } from '@/store/useAuthStore';
 import { PrayerCollection } from '@/types';
+import { findCollectionByName, getCollectionColor } from '@/lib/prayers';
 import {
     getPrayerCollections,
     createPrayerCollection,
@@ -24,16 +25,9 @@ import {
 
 const COLORS: PrayerCollection['color'][] = ['teal', 'purple', 'amber', 'blue', 'pink'];
 
-function getColorValue(colorKey: string): string {
-    const colorMap: Record<string, string> = {
-        teal: colors.accent.teal,
-        purple: colors.accent.purple,
-        amber: colors.accent.amber,
-        blue: '#3B82F6',
-        pink: '#EC4899',
-    };
-    return colorMap[colorKey] || colors.accent.teal;
-}
+/** Longest name and description the list rows and filter chips can show. */
+const NAME_LIMIT = 40;
+const DESCRIPTION_LIMIT = 120;
 
 export default function CollectionDetailScreen() {
     const router = useRouter();
@@ -51,7 +45,10 @@ export default function CollectionDetailScreen() {
     const [selectedColor, setSelectedColor] = useState<PrayerCollection['color']>('teal');
 
     const fetchCollections = useCallback(async () => {
-        if (!user?.id) return;
+        if (!user?.id) {
+            setIsLoading(false);
+            return;
+        }
 
         try {
             const data = await getPrayerCollections(user.id);
@@ -95,7 +92,21 @@ export default function CollectionDetailScreen() {
             return;
         }
 
-        if (!user?.id) return;
+        // Named as it is stored, not as it was typed, so the user can see which
+        // of their collections they have collided with.
+        const clash = findCollectionByName(collections, name, editingId);
+        if (clash) {
+            Alert.alert(
+                'Name already used',
+                `You already have a collection called "${clash.name}". Pick a different name.`
+            );
+            return;
+        }
+
+        if (!user?.id) {
+            Alert.alert('Sign in required', 'Sign in to save collections to your account.');
+            return;
+        }
 
         setIsSaving(true);
 
@@ -147,6 +158,8 @@ export default function CollectionDetailScreen() {
         );
     };
 
+    const isSignedIn = Boolean(user?.id);
+
     const renderCollectionItem = (collection: PrayerCollection) => {
         const isEditing = editingId === collection.id;
 
@@ -157,7 +170,7 @@ export default function CollectionDetailScreen() {
         return (
             <View key={collection.id} style={styles.collectionItem}>
                 <View
-                    style={[styles.colorIndicator, { backgroundColor: getColorValue(collection.color) }]}
+                    style={[styles.colorIndicator, { backgroundColor: getCollectionColor(collection.color) }]}
                 />
                 <View style={styles.collectionInfo}>
                     <Text style={styles.collectionName}>{collection.name}</Text>
@@ -169,14 +182,19 @@ export default function CollectionDetailScreen() {
                     <TouchableOpacity
                         style={styles.actionButton}
                         onPress={() => handleStartEdit(collection)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Edit collection ${collection.name}`}
                     >
                         <Ionicons name="pencil" size={18} color={colors.text.secondary} />
                     </TouchableOpacity>
                     <TouchableOpacity
                         style={styles.actionButton}
                         onPress={() => handleDelete(collection)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Delete collection ${collection.name}`}
+                        accessibilityHint="Asks for confirmation first"
                     >
-                        <Ionicons name="trash-outline" size={18} color="#EF4444" />
+                        <Ionicons name="trash-outline" size={18} color={colors.accent.destructive} />
                     </TouchableOpacity>
                 </View>
             </View>
@@ -193,15 +211,19 @@ export default function CollectionDetailScreen() {
                 value={name}
                 onChangeText={setName}
                 placeholder="Collection name"
-                placeholderTextColor={colors.text.muted}
+                placeholderTextColor={colors.text.tertiary}
                 autoFocus={!isInline}
+                maxLength={NAME_LIMIT}
+                accessibilityLabel="Collection name"
             />
             <TextInput
                 style={[styles.formInput, styles.formInputSmall]}
                 value={description}
                 onChangeText={setDescription}
                 placeholder="Description (optional)"
-                placeholderTextColor={colors.text.muted}
+                placeholderTextColor={colors.text.tertiary}
+                maxLength={DESCRIPTION_LIMIT}
+                accessibilityLabel="Collection description"
             />
 
             <View style={styles.colorPicker}>
@@ -210,10 +232,13 @@ export default function CollectionDetailScreen() {
                         key={color}
                         style={[
                             styles.colorOption,
-                            { backgroundColor: getColorValue(color) },
+                            { backgroundColor: getCollectionColor(color) },
                             selectedColor === color && styles.colorOptionSelected,
                         ]}
                         onPress={() => setSelectedColor(color)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Color ${color}`}
+                        accessibilityState={{ selected: selectedColor === color }}
                     >
                         {selectedColor === color && (
                             <Ionicons name="checkmark" size={16} color="#fff" />
@@ -223,13 +248,21 @@ export default function CollectionDetailScreen() {
             </View>
 
             <View style={styles.formActions}>
-                <TouchableOpacity style={styles.cancelButton} onPress={resetForm}>
+                <TouchableOpacity
+                    style={styles.cancelButton}
+                    onPress={resetForm}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel"
+                >
                     <Text style={styles.cancelButtonText}>Cancel</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                     style={[styles.saveFormButton, isSaving && styles.saveFormButtonDisabled]}
                     onPress={handleSave}
                     disabled={isSaving}
+                    accessibilityRole="button"
+                    accessibilityLabel="Save collection"
+                    accessibilityState={{ disabled: isSaving }}
                 >
                     {isSaving ? (
                         <ActivityIndicator size="small" color="#fff" />
@@ -245,27 +278,47 @@ export default function CollectionDetailScreen() {
         <SafeAreaView style={styles.container}>
             {/* Header */}
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+                <TouchableOpacity
+                    onPress={() => router.back()}
+                    style={styles.backButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back"
+                >
                     <Ionicons name="arrow-back" size={24} color={colors.text.primary} />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Collections</Text>
-                <TouchableOpacity
-                    style={styles.addButton}
-                    onPress={handleStartNew}
-                    disabled={showNewForm}
-                >
-                    <Ionicons
-                        name="add"
-                        size={24}
-                        color={showNewForm ? colors.text.muted : colors.accent.teal}
-                    />
-                </TouchableOpacity>
+                {isSignedIn ? (
+                    <TouchableOpacity
+                        style={styles.addButton}
+                        onPress={handleStartNew}
+                        disabled={showNewForm}
+                        accessibilityRole="button"
+                        accessibilityLabel="New collection"
+                        accessibilityState={{ disabled: showNewForm }}
+                    >
+                        <Ionicons
+                            name="add"
+                            size={24}
+                            color={showNewForm ? colors.text.tertiary : colors.accent.primary}
+                        />
+                    </TouchableOpacity>
+                ) : (
+                    <View style={styles.addButton} />
+                )}
             </View>
 
             <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
                 {isLoading ? (
                     <View style={styles.loadingContainer}>
-                        <ActivityIndicator size="large" color={colors.accent.teal} />
+                        <ActivityIndicator size="large" color={colors.accent.primary} />
+                    </View>
+                ) : !isSignedIn ? (
+                    <View style={styles.emptyContainer}>
+                        <Ionicons name="person-circle-outline" size={48} color={colors.text.tertiary} />
+                        <Text style={styles.emptyText}>Sign in to manage collections</Text>
+                        <Text style={styles.emptySubtext}>
+                            Collections are saved to your account.
+                        </Text>
                     </View>
                 ) : (
                     <>
@@ -275,7 +328,7 @@ export default function CollectionDetailScreen() {
                         {/* Collections List */}
                         {collections.length === 0 && !showNewForm ? (
                             <View style={styles.emptyContainer}>
-                                <Ionicons name="folder-open-outline" size={48} color={colors.text.muted} />
+                                <Ionicons name="folder-open-outline" size={48} color={colors.text.tertiary} />
                                 <Text style={styles.emptyText}>No collections yet</Text>
                                 <Text style={styles.emptySubtext}>
                                     Tap + to create your first collection
@@ -399,7 +452,7 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         padding: 16,
         borderWidth: 1,
-        borderColor: colors.accent.teal,
+        borderColor: colors.accent.primary,
         marginBottom: 16,
     },
     formContainerInline: {
@@ -453,7 +506,7 @@ const styles = StyleSheet.create({
         paddingVertical: 12,
         alignItems: 'center',
         borderRadius: 8,
-        backgroundColor: colors.accent.teal,
+        backgroundColor: colors.accent.primary,
     },
     saveFormButtonDisabled: {
         opacity: 0.6,

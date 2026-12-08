@@ -6,6 +6,11 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { colors } from '@/constants/colors';
 import { useAuthStore } from '@/store/useAuthStore';
 import { UserPrayer, PrayerCollection } from '@/types';
+import { PrayerFilter, getPrayerListState } from '@/lib/prayers';
+import { PrayerCard } from '@/components/prayers/PrayerCard';
+import { FilterChip } from '@/components/prayers/FilterChip';
+import { PrayerSearchField } from '@/components/prayers/PrayerSearchField';
+import { PrayerListEmptyState } from '@/components/prayers/PrayerListEmptyState';
 import {
   getUserPrayers,
   getPrayerCollections,
@@ -15,99 +20,14 @@ import {
   deleteUserPrayer,
 } from '@/lib/database';
 
-const LOCAL_PRAYERS: UserPrayer[] = [
-  {
-    id: '1',
-    title: 'Morning Offering',
-    excerpt: 'Lord, I offer you this day...',
-    fullText: 'Lord, I offer you this day, all my prayers, works, joys, and sufferings.',
-    isFavorite: false,
-    sortOrder: 1,
-    createdAt: new Date(),
-  },
-  {
-    id: '2',
-    title: 'Evening Reflection',
-    excerpt: 'Thank you Lord for this day...',
-    fullText: 'Thank you Lord for this day. For every blessing seen and unseen, I give you thanks.',
-    isFavorite: false,
-    sortOrder: 2,
-    createdAt: new Date(),
-  },
-];
-
-type FilterType = 'all' | 'favorites' | string;
-
-function PrayerCard({
-  prayer,
-  onPress,
-  onLongPress,
-  onToggleFavorite,
-}: {
-  prayer: UserPrayer;
-  onPress: () => void;
-  onLongPress: () => void;
-  onToggleFavorite: () => void;
-}) {
-  return (
-    <TouchableOpacity
-      activeOpacity={0.85}
-      onPress={onPress}
-      onLongPress={onLongPress}
-      delayLongPress={500}
-      style={styles.prayerCard}
-    >
-      {/* Teal accent bar */}
-      <View style={styles.prayerAccentBar} />
-      <View style={styles.prayerContent}>
-        <Text style={styles.prayerTitle}>{prayer.title}</Text>
-        <Text style={styles.prayerExcerpt} numberOfLines={2}>
-          {prayer.excerpt}
-        </Text>
-      </View>
-      <TouchableOpacity
-        style={styles.favoriteButton}
-        onPress={onToggleFavorite}
-        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-      >
-        <Ionicons
-          name={prayer.isFavorite ? 'heart' : 'heart-outline'}
-          size={20}
-          color={prayer.isFavorite ? colors.accent.destructive : colors.text.tertiary}
-        />
-      </TouchableOpacity>
-    </TouchableOpacity>
-  );
-}
-
-function FilterChip({
-  label,
-  isActive,
-  onPress,
-}: {
-  label: string;
-  isActive: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <TouchableOpacity
-      style={[styles.filterChip, isActive && styles.filterChipActive]}
-      onPress={onPress}
-    >
-      <Text style={[styles.filterText, isActive && styles.filterTextActive]}>
-        {label}
-      </Text>
-    </TouchableOpacity>
-  );
-}
-
 export default function PrayersScreen() {
   const router = useRouter();
   const { user } = useAuthStore();
 
   const [prayers, setPrayers] = useState<UserPrayer[]>([]);
   const [collections, setCollections] = useState<PrayerCollection[]>([]);
-  const [activeFilter, setActiveFilter] = useState<FilterType>('all');
+  const [activeFilter, setActiveFilter] = useState<PrayerFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -129,10 +49,14 @@ export default function PrayersScreen() {
   }, [user?.id, activeFilter]);
 
   const fetchData = useCallback(async () => {
+    // No session means there is nothing to read: every prayer lives under a
+    // user id. The screen says so rather than inventing content — see
+    // PrayerListEmptyState's signed-out case.
     if (!user?.id) {
-      setPrayers(LOCAL_PRAYERS);
+      setPrayers([]);
       setCollections([]);
       setIsLoading(false);
+      setIsRefreshing(false);
       return;
     }
     try {
@@ -195,6 +119,10 @@ export default function PrayersScreen() {
     ]);
   };
 
+  /**
+   * The long press is kept as an accelerator for people who already know it,
+   * but both of its actions now have their own button on the card.
+   */
   const handlePrayerLongPress = (prayer: UserPrayer) => {
     Alert.alert(prayer.title, 'What would you like to do?', [
       { text: prayer.isFavorite ? 'Remove from Favorites' : 'Add to Favorites', onPress: () => handleToggleFavorite(prayer) },
@@ -203,70 +131,108 @@ export default function PrayersScreen() {
     ]);
   };
 
+  const isSignedIn = Boolean(user?.id);
+
+  // One decision for the whole body of the screen: sign-in prompt, spinner,
+  // list, or the empty state that fits why the list is empty.
+  const listState = getPrayerListState({
+    isSignedIn,
+    isLoading,
+    prayers,
+    filter: activeFilter,
+    query: searchQuery,
+  });
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Prayers</Text>
-        <TouchableOpacity
-          style={styles.addButton}
-          onPress={() => router.push('/(modals)/prayer-detail')}
-        >
-          <Ionicons name="add" size={24} color={colors.accent.primary} />
-        </TouchableOpacity>
+        {isSignedIn && (
+          <TouchableOpacity
+            style={styles.addButton}
+            onPress={() => router.push('/(modals)/prayer-detail')}
+            accessibilityRole="button"
+            accessibilityLabel="Add prayer"
+          >
+            <Ionicons name="add" size={24} color={colors.accent.primary} />
+          </TouchableOpacity>
+        )}
       </View>
 
-      {/* Filter chips */}
-      <View style={styles.filtersContainer}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtersScroll}>
-          <FilterChip label="All" isActive={activeFilter === 'all'} onPress={() => setActiveFilter('all')} />
-          <FilterChip label="Favorites" isActive={activeFilter === 'favorites'} onPress={() => setActiveFilter('favorites')} />
-          {collections.map(col => (
-            <FilterChip
-              key={col.id}
-              label={col.name}
-              isActive={activeFilter === col.id}
-              onPress={() => setActiveFilter(col.id)}
-            />
-          ))}
-        </ScrollView>
-      </View>
+      {/* Search and filters are only meaningful once there is a library to
+          search, so a signed-out visitor sees neither. */}
+      {isSignedIn && (
+        <>
+          <PrayerSearchField value={searchQuery} onChangeText={setSearchQuery} />
+
+          <View style={styles.filtersContainer}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtersScroll}>
+              <FilterChip
+                label="All"
+                accessibilityLabel="Show all prayers"
+                isActive={activeFilter === 'all'}
+                onPress={() => setActiveFilter('all')}
+              />
+              <FilterChip
+                label="Favorites"
+                accessibilityLabel="Show favorites"
+                isActive={activeFilter === 'favorites'}
+                onPress={() => setActiveFilter('favorites')}
+              />
+              {collections.map(col => (
+                <FilterChip
+                  key={col.id}
+                  label={col.name}
+                  accessibilityLabel={`Show collection ${col.name}`}
+                  isActive={activeFilter === col.id}
+                  onPress={() => setActiveFilter(col.id)}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        </>
+      )}
 
       <ScrollView
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} tintColor={colors.accent.primary} />
         }
       >
-        {isLoading ? (
+        {listState.kind === 'loading' ? (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={colors.accent.primary} />
             <Text style={styles.loadingText}>Loading prayers...</Text>
           </View>
-        ) : prayers.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <Ionicons name="book-outline" size={56} color={colors.text.tertiary} />
-            <Text style={styles.emptyTitle}>No Prayers Yet</Text>
-            <Text style={styles.emptySubtitle}>Tap the + button to add your first prayer</Text>
-          </View>
-        ) : (
+        ) : listState.kind === 'list' ? (
           <View style={styles.prayersList}>
-            {prayers.map(prayer => (
+            {listState.prayers.map(prayer => (
               <PrayerCard
                 key={prayer.id}
                 prayer={prayer}
                 onPress={() => router.push({ pathname: '/(modals)/prayer-detail', params: { prayerId: prayer.id } })}
                 onLongPress={() => handlePrayerLongPress(prayer)}
                 onToggleFavorite={() => handleToggleFavorite(prayer)}
+                onDelete={() => handleDeletePrayer(prayer)}
               />
             ))}
           </View>
+        ) : (
+          <PrayerListEmptyState
+            state={listState}
+            collectionName={collections.find(col => col.id === activeFilter)?.name}
+            onSignIn={() => router.push('/(onboarding)/sign-in')}
+          />
         )}
 
-        {!isLoading && user?.id && (
+        {!isLoading && isSignedIn && (
           <TouchableOpacity
             style={styles.manageCollectionsButton}
             onPress={() => router.push('/(modals)/collection-detail')}
+            accessibilityRole="button"
+            accessibilityLabel="Manage collections"
           >
             <Ionicons name="folder-open-outline" size={18} color={colors.accent.primary} />
             <Text style={styles.manageCollectionsText}>Manage Collections</Text>
@@ -314,28 +280,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     gap: 8,
   },
-  filterChip: {
-    height: 34,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterChipActive: {
-    backgroundColor: colors.accent.primary,
-    borderColor: 'transparent',
-  },
-  filterText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: colors.text.secondary,
-  },
-  filterTextActive: {
-    color: '#FFFFFF',
-  },
   scrollView: {
     flex: 1,
   },
@@ -349,65 +293,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.text.secondary,
   },
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 80,
-    paddingHorizontal: 40,
-  },
-  emptyTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginTop: 16,
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    color: colors.text.secondary,
-    textAlign: 'center',
-    marginTop: 8,
-  },
   prayersList: {
     paddingHorizontal: 24,
     gap: 12,
-  },
-  prayerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-    minHeight: 80,
-  },
-  prayerAccentBar: {
-    width: 4,
-    alignSelf: 'stretch',
-    backgroundColor: colors.accent.primary,
-  },
-  prayerContent: {
-    flex: 1,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-  },
-  prayerTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.text.primary,
-    marginBottom: 4,
-  },
-  prayerExcerpt: {
-    fontSize: 13,
-    color: colors.text.secondary,
-    lineHeight: 18,
-  },
-  favoriteButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 8,
   },
   manageCollectionsButton: {
     flexDirection: 'row',
