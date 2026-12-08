@@ -98,23 +98,48 @@ export async function getUserSettings(userId: string) {
   } as UserSettings;
 }
 
+/** camelCase setting -> its user_settings column. */
+const SETTINGS_COLUMNS: Partial<Record<keyof UserSettings, string>> = {
+  pauseDuration: 'pause_duration',
+  dailyGoal: 'daily_goal',
+  frequency: 'frequency',
+  prayerStyle: 'prayer_style',
+  notificationsEnabled: 'notifications_enabled',
+  graceDaysEnabled: 'grace_days_enabled',
+  maxGraceDays: 'max_grace_days',
+  maxConsecutiveGraceDays: 'max_consecutive_grace_days',
+};
+
+/**
+ * Stores the settings that were actually changed.
+ *
+ * An upsert rather than an update because handle_new_user creates the
+ * user_settings row from a trigger, which can lag a just-created account - the
+ * same gap getOnboardingCompleted allows for. An update would match no rows
+ * there and fail, which the Settings screen can only report as "could not
+ * save". user_id is unique, so conflicting on it either edits the existing row
+ * or creates one with the column defaults.
+ *
+ * Only the keys present in `settings` are sent: spelling the absent ones out
+ * as undefined would, on the insert half of the upsert, write over whatever the
+ * account had with a default it never chose.
+ */
 export async function updateUserSettings(
   userId: string,
   settings: Partial<UserSettings>
 ) {
+  const row: Record<string, unknown> = { user_id: userId };
+
+  for (const [key, column] of Object.entries(SETTINGS_COLUMNS)) {
+    const value = settings[key as keyof UserSettings];
+    if (value !== undefined) {
+      row[column] = value;
+    }
+  }
+
   const { data, error } = await supabase
     .from('user_settings')
-    .update({
-      pause_duration: settings.pauseDuration,
-      daily_goal: settings.dailyGoal,
-      frequency: settings.frequency,
-      prayer_style: settings.prayerStyle,
-      notifications_enabled: settings.notificationsEnabled,
-      grace_days_enabled: settings.graceDaysEnabled,
-      max_grace_days: settings.maxGraceDays,
-      max_consecutive_grace_days: settings.maxConsecutiveGraceDays,
-    })
-    .eq('user_id', userId)
+    .upsert(row, { onConflict: 'user_id' })
     .select()
     .single();
 

@@ -6,11 +6,20 @@ import {
   getPrayerSchedule,
   getOnboardingCompleted,
   setOnboardingCompleted,
+  getUserSettings,
+  updateUserSettings,
   getUserStats,
   getTodaysPrayerSessions,
   createPrayerSession,
   updateUserStatsAfterPrayer,
 } from '@/lib/database';
+import {
+  mergeLoadedSettings,
+  notificationScheduleFor,
+  persistableSettings,
+  withGraceDayLimits,
+} from '@/lib/settings';
+import { syncPrayerScheduleItems } from '@/services/notificationService';
 
 interface AppState {
   // Onboarding
@@ -54,7 +63,18 @@ interface AppState {
   // Actions
   completeOnboarding: (userId?: string) => Promise<void>;
   hydrateOnboarding: (userId: string) => Promise<void>;
-  updateSettings: (settings: Partial<UserSettings>) => void;
+  /**
+   * Applies a settings change locally and, when an account is given, stores it.
+   *
+   * userId is optional so the callers that do their own write - the onboarding
+   * frequency screen, and the prayer-schedule modal, which writes to the
+   * prayer_schedule table instead - keep their existing local-only behaviour.
+   * Rejects when the write fails, after rolling the change back, so the screen
+   * can say so rather than leave a value on screen that no longer exists.
+   */
+  updateSettings: (settings: Partial<UserSettings>, userId?: string) => Promise<void>;
+  /** Reads this account's stored settings into the store. */
+  loadUserSettings: (userId: string) => Promise<void>;
   setAppSelection: (selection: BlockedAppSelection) => void;
   refreshAppSelection: () => Promise<BlockedAppSelection>;
   startPrayer: (triggeredBy?: string) => void;
@@ -101,6 +121,23 @@ const initialStats: UserStats = {
   graceDaysUsed: [],
   consecutiveGraceDays: 0,
 };
+
+/**
+ * Registers exactly the reminders these settings call for.
+ *
+ * Goes through syncPrayerScheduleItems rather than cancelling directly so it
+ * joins the same serialized queue the root layout's schedule effect uses -
+ * two independent cancel-then-schedule passes interleaving is what duplicated
+ * reminders before. Failures are logged, not thrown: a scheduler that will not
+ * cooperate must not roll back a setting the user successfully saved.
+ */
+async function syncRemindersFor(settings: UserSettings): Promise<void> {
+  try {
+    await syncPrayerScheduleItems(notificationScheduleFor(settings));
+  } catch (error) {
+    console.error('Error syncing prayer reminders:', error);
+  }
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
   isOnboarded: false,
@@ -159,9 +196,62 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  updateSettings: (newSettings) => set((state) => ({
-    settings: { ...state.settings, ...newSettings }
-  })),
+  updateSettings: async (newSettings, userId) => {
+    const previous = get().settings;
+    const next = withGraceDayLimits({ ...previous, ...newSettings });
+
+    // Optimistic: the row shows the new value immediately, as the
+    // prayer-schedule modal's handleDurationChange does, and is put back if
+    // the write fails.
+    set({ settings: next });
+
+    // Reminders are registered with the OS, not derived from state on render,
+    // so switching them off has to reach the scheduler. Only a change that can
+    // alter which reminders exist triggers a resync - every settings change
+    // running a cancel-then-schedule pass would drop reminders for a second
+    // each time the user nudged an unrelated picker.
+    const remindersAffected =
+      newSettings.notificationsEnabled !== undefined ||
+      newSettings.prayerSchedule !== undefined;
+    if (remindersAffected) {
+      await syncRemindersFor(next);
+    }
+
+    const patch = persistableSettings(newSettings);
+    if (!userId || !patch) {
+      // No account, or a change that lives in another table: nothing to write.
+      return;
+    }
+
+    try {
+      await updateUserSettings(userId, patch);
+    } catch (error) {
+      console.error('Error saving settings:', error);
+      set({ settings: previous });
+      if (remindersAffected) {
+        await syncRemindersFor(previous);
+      }
+      throw error;
+    }
+  },
+
+  /**
+   * Hydrates the stored settings so a preference set on another launch, or
+   * another device, is in force before the user opens Settings. Failure is
+   * swallowed on purpose: the in-memory defaults are usable, and a settings
+   * read that cannot complete must not stop the app from starting.
+   */
+  loadUserSettings: async (userId: string) => {
+    try {
+      const stored = await getUserSettings(userId);
+      const next = mergeLoadedSettings(get().settings, stored);
+      set({ settings: next });
+
+      await syncRemindersFor(next);
+    } catch (error) {
+      console.error('Error loading user settings:', error);
+    }
+  },
 
   setAppSelection: (selection) => set({ appSelection: selection }),
 
@@ -473,5 +563,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       console.error('Error loading prayer schedule:', error);
       // Keep using local settings on error
     }
+
+    // Hydrated from here because this is the one settings load the root layout
+    // already runs on sign-in, and it runs after the schedule is in place -
+    // which is what the reminder preference has to be applied against.
+    await get().loadUserSettings(userId);
   },
 }));

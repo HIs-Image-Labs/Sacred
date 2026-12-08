@@ -6,6 +6,12 @@ jest.mock('@/lib/database', () => ({
   createPrayerSession: jest.fn().mockResolvedValue({}),
   updateUserStatsAfterPrayer: jest.fn().mockResolvedValue({}),
   getPrayerSchedule: jest.fn(),
+  getUserSettings: jest.fn(),
+}));
+// Loading an account's settings resyncs prayer reminders; the real scheduler
+// pulls in expo-notifications' device-token registration on import.
+jest.mock('@/services/notificationService', () => ({
+  syncPrayerScheduleItems: jest.fn().mockResolvedValue({}),
 }));
 
 import { useAppStore } from '@/store/useAppStore';
