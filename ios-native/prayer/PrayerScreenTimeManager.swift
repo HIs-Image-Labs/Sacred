@@ -9,23 +9,8 @@ import React
 @objc(PrayerScreenTimeManager)
 class PrayerScreenTimeManager: NSObject {
 
-  private let store = ManagedSettingsStore()
   private let center = AuthorizationCenter.shared
-  private let sharedDefaults = UserDefaults(suiteName: "group.com.sacred.app")
-
-  // App Group keys shared with the DeviceActivityMonitor / Shield extensions.
-  private enum Key {
-    static let prayerActive = "prayerActive"
-    static let prayerSessionActive = "prayer_session_active"
-    static let activeShields = "active_shields"
-    static let schedules = "prayer_schedules"
-    static let currentActivity = "currentActivity"
-    static let prayerStartTime = "prayerStartTime"
-  }
-
-  // Shields are considered stale after this long without an explicit removal,
-  // so a crashed or force-quit app can never leave a device permanently shielded.
-  private let fallbackShieldTTL: TimeInterval = 60 * 60
+  private let sharedDefaults = PrayerShield.defaults
 
   // MARK: - Authorization
 
@@ -127,9 +112,7 @@ class PrayerScreenTimeManager: NSObject {
 
         // A live shield must immediately reflect the new choice; otherwise the
         // user keeps staring at a shield over an app they just unblocked.
-        if self.sharedDefaults?.bool(forKey: Key.prayerActive) == true {
-          self.applyConfiguredShield()
-        }
+        PrayerShield.refresh()
 
         var summary = PrayerAppSelection.summary(for: selection)
         summary["cancelled"] = false
@@ -162,9 +145,7 @@ class PrayerScreenTimeManager: NSObject {
   ) {
     PrayerAppSelection.clear()
 
-    if sharedDefaults?.bool(forKey: Key.prayerActive) == true {
-      applyConfiguredShield()
-    }
+    PrayerShield.refresh()
 
     resolve(PrayerAppSelection.summary(for: nil))
   }
@@ -177,168 +158,104 @@ class PrayerScreenTimeManager: NSObject {
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    applyConfiguredShield()
-    sharedDefaults?.set(true, forKey: Key.prayerActive)
+    PrayerShield.apply()
     resolve(true)
   }
 
-  /// Marks one schedule's shield as active. Several schedules can overlap, so
-  /// each is tracked separately in `active_shields` and apps stay shielded until
-  /// every one of them is completed or expired.
-  @objc
-  func setShieldActive(
-    _ scheduleId: String,
-    resolver resolve: @escaping RCTPromiseResolveBlock,
-    rejecter reject: @escaping RCTPromiseRejectBlock
-  ) {
-    guard !scheduleId.isEmpty else {
-      reject("INVALID_ARGUMENT", "setShieldActive requires a non-empty scheduleId", nil)
-      return
-    }
-
-    var shields = activeShields()
-    let now = Date().timeIntervalSince1970
-    let duration = scheduledDurationMinutes(for: scheduleId)
-
-    shields[scheduleId] = [
-      "startedAt": now,
-      // Grace period past the nominal end so a shield is not dropped early.
-      "expiresAt": now + max(duration, 1) * 60 + 60,
-      "completed": false,
-    ]
-
-    sharedDefaults?.set(shields, forKey: Key.activeShields)
-    applyConfiguredShield()
-    sharedDefaults?.set(true, forKey: Key.prayerActive)
-
-    NSLog("🛡️ Shield active for schedule \(scheduleId) (\(shields.count) active)")
-    resolve(true)
-  }
-
-  /// Marks one schedule's shield as completed. Apps are only actually unblocked
-  /// once no other schedule still holds a live shield.
+  /// Records that a prayer was prayed and unblocks, unless another unprayed
+  /// window is still open. An empty id unblocks everything.
   @objc
   func removeShield(
     _ scheduleId: String,
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    var shields = activeShields()
-
     if scheduleId.isEmpty {
-      // No id supplied — treat as "clear everything".
-      shields.removeAll()
+      PrayerShield.clear()
     } else {
-      shields.removeValue(forKey: scheduleId)
+      PrayerShield.markCompleted(scheduleId)
+      PrayerShield.refresh()
     }
-
-    // Drop anything that has outlived its window as well.
-    let now = Date().timeIntervalSince1970
-    shields = shields.filter { _, entry in
-      if (entry["completed"] as? Bool) == true { return false }
-      let expiresAt = entry["expiresAt"] as? Double
-        ?? ((entry["startedAt"] as? Double).map { $0 + fallbackShieldTTL } ?? 0)
-      return expiresAt > now
-    }
-
-    sharedDefaults?.set(shields, forKey: Key.activeShields)
-
-    if shields.isEmpty {
-      clearAllShields()
-      sharedDefaults?.set(false, forKey: Key.prayerActive)
-      sharedDefaults?.set(false, forKey: Key.prayerSessionActive)
-      sharedDefaults?.removeObject(forKey: Key.currentActivity)
-      sharedDefaults?.removeObject(forKey: Key.prayerStartTime)
-      NSLog("🔓 All prayer shields removed")
-    } else {
-      NSLog("🛡️ Shield kept: \(shields.count) schedule(s) still active")
-    }
-
     resolve(true)
   }
 
-  /// Written so ShieldConfigurationExtension can show "prayer in progress"
-  /// rather than the "time to pray" prompt.
+  /// The unprayed window that is blocking apps now, or null.
   @objc
-  func setPrayerSessionActive(
-    _ active: Bool,
-    resolver resolve: @escaping RCTPromiseResolveBlock,
+  func getActivePrayer(
+    _ resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    sharedDefaults?.set(active, forKey: Key.prayerSessionActive)
-    resolve(true)
+    guard let window = PrayerShield.activeWindows().first else {
+      resolve(nil)
+      return
+    }
+    resolve([
+      "scheduleId": window.prayer.id,
+      "name": window.prayer.name,
+      "duration": window.prayer.duration,
+    ])
   }
 
   // MARK: - Prayer Schedule Monitoring
 
+  /// Registers one repeating DeviceActivity window per enabled prayer.
+  /// Resolves false if iOS refused any of them.
   @objc
   func schedulePrayerShields(
     _ prayerSchedule: [[String: Any]],
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    let deviceActivityCenter = DeviceActivityCenter()
-    deviceActivityCenter.stopMonitoring()
-
-    // Persist the schedule so setShieldActive can look up each prayer's
-    // duration, and so the extensions can read it without a bridge round-trip.
     var persisted: [String: [String: Any]] = [:]
-    var scheduledCount = 0
-
     for prayer in prayerSchedule {
       guard let prayerId = prayer["id"] as? String,
-            let timeString = prayer["time"] as? String,
-            let enabled = prayer["enabled"] as? Bool,
-            enabled else {
+            prayer["enabled"] as? Bool == true else {
         continue
       }
-
-      // RN bridges JS numbers as NSNumber, which may arrive as Int or Double.
-      let duration = (prayer["duration"] as? NSNumber)?.intValue ?? 5
-      guard duration > 0 else { continue }
-
-      let components = timeString.split(separator: ":")
-      guard components.count == 2,
-            let hour = Int(components[0]),
-            let minute = Int(components[1]),
-            (0..<24).contains(hour),
-            (0..<60).contains(minute) else {
-        NSLog("⚠️ Skipping prayer \(prayerId): unparseable time '\(timeString)'")
-        continue
-      }
-
       persisted[prayerId] = [
-        "time": timeString,
-        "duration": duration,
-        "name": (prayer["name"] as? String) ?? "Prayer",
+        "time": prayer["time"] as? String ?? "",
+        "duration": (prayer["duration"] as? NSNumber)?.intValue ?? 5,
+        "name": prayer["name"] as? String ?? "Prayer",
       ]
+    }
 
-      // DeviceActivitySchedule requires at least a 15-minute window, so short
-      // prayers are monitored over a 15-minute interval; the shield itself is
-      // lifted by the JS layer when the session completes.
-      let effectiveDuration = max(duration, 15)
-      let endTotalMinutes = (hour * 60 + minute + effectiveDuration) % (24 * 60)
+    let activityCenter = DeviceActivityCenter()
 
+    // Restarting an unchanged schedule can fire the end callback for an open
+    // window, so leave registrations alone when iOS already has all of them.
+    let stored = sharedDefaults?.dictionary(forKey: PrayerShield.Key.schedules) ?? [:]
+    let registered = Set(activityCenter.activities.map(\.rawValue))
+    if NSDictionary(dictionary: stored).isEqual(to: persisted),
+       registered == Set(persisted.keys.map { "prayer_\($0)" }) {
+      PrayerShield.refresh()
+      resolve(true)
+      return
+    }
+
+    activityCenter.stopMonitoring()
+    sharedDefaults?.set(persisted, forKey: PrayerShield.Key.schedules)
+
+    var allScheduled = true
+    for prayer in ScheduledPrayer.list(from: persisted) {
+      let end = (prayer.hour * 60 + prayer.minute + prayer.windowMinutes) % (24 * 60)
       let schedule = DeviceActivitySchedule(
-        intervalStart: DateComponents(hour: hour, minute: minute),
-        intervalEnd: DateComponents(hour: endTotalMinutes / 60, minute: endTotalMinutes % 60),
+        intervalStart: DateComponents(hour: prayer.hour, minute: prayer.minute),
+        intervalEnd: DateComponents(hour: end / 60, minute: end % 60),
         repeats: true
       )
-
-      let activityName = DeviceActivityName("prayer_\(prayerId)")
-
       do {
-        try deviceActivityCenter.startMonitoring(activityName, during: schedule)
-        scheduledCount += 1
-        NSLog("✅ Scheduled prayer shield: \(prayerId) at \(timeString) for \(duration)min")
+        try activityCenter.startMonitoring(
+          DeviceActivityName("prayer_\(prayer.id)"), during: schedule)
       } catch {
-        NSLog("❌ Failed to schedule prayer shield \(prayerId): \(error.localizedDescription)")
+        allScheduled = false
+        NSLog("❌ Failed to schedule prayer shield \(prayer.id): \(error.localizedDescription)")
       }
     }
 
-    sharedDefaults?.set(persisted, forKey: Key.schedules)
-    NSLog("📅 Prayer shield scheduling complete: \(scheduledCount)/\(prayerSchedule.count)")
-    resolve(true)
+    // A window may already be open, or the edit may have removed the one that
+    // was blocking.
+    PrayerShield.refresh()
+    resolve(allScheduled)
   }
 
   @objc
@@ -347,49 +264,12 @@ class PrayerScreenTimeManager: NSObject {
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
     DeviceActivityCenter().stopMonitoring()
-    clearAllShields()
-    sharedDefaults?.removeObject(forKey: Key.activeShields)
-    sharedDefaults?.set(false, forKey: Key.prayerActive)
-    sharedDefaults?.set(false, forKey: Key.prayerSessionActive)
-    sharedDefaults?.removeObject(forKey: Key.currentActivity)
-    sharedDefaults?.removeObject(forKey: Key.prayerStartTime)
+    sharedDefaults?.removeObject(forKey: PrayerShield.Key.schedules)
+    PrayerShield.clear()
     resolve(true)
   }
 
   // MARK: - Helpers
-
-  /// Shields exactly what the user picked in the system app picker.
-  ///
-  /// With no selection stored this falls back to shielding everything, which
-  /// is the behaviour the app shipped with — a prayer window that blocks
-  /// nothing would be worse than one that blocks too much.
-  private func applyConfiguredShield() {
-    guard let selection = PrayerAppSelection.load(),
-          !selection.applicationTokens.isEmpty
-            || !selection.categoryTokens.isEmpty
-            || !selection.webDomainTokens.isEmpty else {
-      NSLog("🛡️ No app selection stored — shielding all apps")
-      store.shield.applications = nil
-      store.shield.applicationCategories = .all()
-      store.shield.webDomains = nil
-      store.shield.webDomainCategories = .all()
-      return
-    }
-
-    store.shield.applications =
-      selection.applicationTokens.isEmpty ? nil : selection.applicationTokens
-    store.shield.applicationCategories =
-      selection.categoryTokens.isEmpty ? nil : .specific(selection.categoryTokens)
-    store.shield.webDomains =
-      selection.webDomainTokens.isEmpty ? nil : selection.webDomainTokens
-    store.shield.webDomainCategories = nil
-
-    NSLog(
-      "🛡️ Shield applied to \(selection.applicationTokens.count) app(s), "
-        + "\(selection.categoryTokens.count) category(ies), "
-        + "\(selection.webDomainTokens.count) site(s)"
-    )
-  }
 
   /// Walks to the view controller actually on screen, since React Native's
   /// root controller may already be presenting a modal.
@@ -408,23 +288,6 @@ class PrayerScreenTimeManager: NSObject {
       top = presented
     }
     return top
-  }
-
-  private func clearAllShields() {
-    store.shield.applications = nil
-    store.shield.applicationCategories = nil
-    store.shield.webDomains = nil
-    store.shield.webDomainCategories = nil
-  }
-
-  private func activeShields() -> [String: [String: Any]] {
-    sharedDefaults?.dictionary(forKey: Key.activeShields) as? [String: [String: Any]] ?? [:]
-  }
-
-  private func scheduledDurationMinutes(for scheduleId: String) -> Double {
-    let schedules = sharedDefaults?.dictionary(forKey: Key.schedules) as? [String: [String: Any]]
-    let duration = (schedules?[scheduleId]?["duration"] as? NSNumber)?.doubleValue
-    return duration ?? 5
   }
 
   // MARK: - React Native Bridge

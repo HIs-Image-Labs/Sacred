@@ -30,6 +30,8 @@ interface AppState {
    * tells the app which apps these are, so there is nothing else to hold.
    */
   appSelection: BlockedAppSelection;
+  /** Account whose prayer schedule is in `settings`, once loaded. */
+  scheduleLoadedFor: string | null;
 
   // Stats
   stats: UserStats;
@@ -148,6 +150,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   settings: initialSettings,
   blockedApps: initialBlockedApps,
   appSelection: EMPTY_APP_SELECTION,
+  scheduleLoadedFor: null,
   stats: initialStats,
   todaysPrayers: initialTodaysPrayers,
   currentPrayer: null,
@@ -491,6 +494,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           ...state.settings,
           prayerSchedule: schedule,
         },
+        scheduleLoadedFor: userId,
       }));
 
       // Notification scheduling is not done here: setting prayerSchedule above

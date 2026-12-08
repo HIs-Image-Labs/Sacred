@@ -13,10 +13,10 @@ import SwiftUI
 /// DeviceActivity and Shield extensions can read the same selection.
 enum PrayerAppSelection {
 
-  static let appGroup = "group.com.sacred.app"
+  static let appGroup = PrayerShield.appGroup
 
   /// Encoded `FamilyActivitySelection`. Also read by the extensions.
-  static let storageKey = "blocked_app_selection"
+  static let storageKey = PrayerShield.Key.selection
 
   private static var defaults: UserDefaults? {
     UserDefaults(suiteName: appGroup)

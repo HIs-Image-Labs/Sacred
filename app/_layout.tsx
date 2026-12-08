@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import { colors } from '@/constants/colors';
@@ -18,6 +18,8 @@ import {
 } from '@/services/notificationService';
 import { addPrayerCompletedListener, addPrayerDismissedListener } from '@/services/nativePrayerOverlay';
 import { createPrayerSession, updateUserStatsAfterPrayer } from '@/lib/database';
+import { useActivePrayer } from '@/hooks/useActivePrayer';
+import { useShieldSync } from '@/hooks/useShieldSync';
 
 // Unified prayer interruption service (Android + iOS)
 import {
@@ -30,8 +32,8 @@ export default function RootLayout() {
   const router = useRouter();
   const initializeAuth = useAuthStore((state) => state.initializeAuth);
   const user = useAuthStore((state) => state.user);
-  const { showLockScreen, isLockScreenVisible, hideLockScreen, currentScheduleName, currentDuration } = usePrayerStore();
-  const { blockedApps, settings, loadPrayerSchedule, hydrateOnboarding } = useAppStore();
+  const { showLockScreen, isLockScreenVisible, hideLockScreen, startSession, currentScheduleName, currentDuration } = usePrayerStore();
+  const { settings, scheduleLoadedFor, loadPrayerSchedule, hydrateOnboarding } = useAppStore();
   const authInitialized = useAuthStore((state) => state.initialized);
   // Gates notification scheduling on the permission prompt having resolved, so
   // the schedule-change effect below is the only place that schedules.
@@ -51,7 +53,11 @@ export default function RootLayout() {
         // Scheduling itself is left to the [settings.prayerSchedule] effect
         // below. Doing it here as well meant both effects ran a concurrent
         // cancel-then-schedule pass on mount, which duplicated reminders.
-        await initializePrayerInterruption(settings.prayerSchedule);
+        // iOS asks for Screen Time access from the app picker instead, and
+        // useShieldSync schedules once the account's prayers have loaded.
+        if (Platform.OS === 'android') {
+          await initializePrayerInterruption(settings.prayerSchedule);
+        }
       } else {
         console.warn('⚠️ Notification permission denied — prayer reminders are off');
       }
@@ -96,9 +102,9 @@ export default function RootLayout() {
       const data = response.notification.request.content.data;
       const actionId = response.actionIdentifier;
 
-      if (data.type === 'prayer-reminder') {
+      if (data?.type === 'prayer-reminder') {
         const scheduleId = data.scheduleId as string;
-        const scheduledPrayer = settings.prayerSchedule.find(p => p.id === scheduleId);
+        const scheduledPrayer = useAppStore.getState().settings.prayerSchedule.find(p => p.id === scheduleId);
 
         if (actionId === 'BEGIN_PRAYER' || actionId === Notifications.DEFAULT_ACTION_IDENTIFIER) {
           showLockScreen(
@@ -114,9 +120,9 @@ export default function RootLayout() {
     // Foreground notification — show prayer lock screen automatically
     const subscription2 = addNotificationReceivedListener((notification) => {
       const data = notification.request.content.data;
-      if (data.type === 'prayer-reminder') {
+      if (data?.type === 'prayer-reminder') {
         const scheduleId = data.scheduleId as string;
-        const scheduledPrayer = settings.prayerSchedule.find(p => p.id === scheduleId);
+        const scheduledPrayer = useAppStore.getState().settings.prayerSchedule.find(p => p.id === scheduleId);
 
         showLockScreen(
           data.scheduleName as string,
@@ -181,8 +187,19 @@ export default function RootLayout() {
   // own grant (Screen Time on iOS, overlay permission on Android), so denying
   // notifications must not also switch blocking off.
   useEffect(() => {
-    updateUnifiedPrayerSchedule(settings.prayerSchedule);
+    if (Platform.OS === 'android') {
+      updateUnifiedPrayerSchedule(settings.prayerSchedule);
+    }
   }, [settings.prayerSchedule]);
+
+  useShieldSync({
+    authReady: authInitialized,
+    userId: user?.id,
+    loadedFor: scheduleLoadedFor,
+    schedule: settings.prayerSchedule,
+  });
+
+  useActivePrayer(settings.prayerSchedule);
 
   // Handle deep links to open prayer lock screen
   useEffect(() => {
@@ -192,7 +209,7 @@ export default function RootLayout() {
       if (hostname === 'prayer-lock') {
         const scheduleName = (queryParams?.name as string) || 'Prayer Time';
         const scheduleId = queryParams?.id as string;
-        const scheduledPrayer = settings.prayerSchedule.find(p => p.id === scheduleId);
+        const scheduledPrayer = useAppStore.getState().settings.prayerSchedule.find(p => p.id === scheduleId);
 
         showLockScreen(
           scheduleName,
@@ -240,9 +257,11 @@ export default function RootLayout() {
       <PrayerLockScreen
         visible={isLockScreenVisible}
         onDismiss={hideLockScreen}
-        onStartPrayer={() => router.push('/prayer-session')}
+        onStartPrayer={() => {
+          startSession();
+          router.push('/prayer-session');
+        }}
         scheduleName={currentScheduleName || undefined}
-        blockedApps={blockedApps.filter(app => app.isBlocked).map(app => app.name)}
         duration={currentDuration}
       />
     </GestureHandlerRootView>

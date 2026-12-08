@@ -15,18 +15,21 @@ const EXTENSIONS = [
     extensionPointId: 'com.apple.deviceactivity.monitor-extension',
     principalClass: 'DeviceActivityMonitorExtension',
     frameworks: ['DeviceActivity', 'ManagedSettings', 'FamilyControls'],
+    shared: ['PrayerWindows.swift', 'PrayerShield.swift'],
   },
   {
     name: 'ShieldConfigurationExtension',
     extensionPointId: 'com.apple.ManagedSettingsUI.shield-configuration-service',
     principalClass: 'ShieldConfigurationExtension',
-    frameworks: ['ManagedSettings', 'ManagedSettingsUI'],
+    frameworks: ['ManagedSettings', 'ManagedSettingsUI', 'FamilyControls'],
+    shared: ['PrayerWindows.swift', 'PrayerShield.swift'],
   },
   {
     name: 'ShieldActionExtension',
     extensionPointId: 'com.apple.ManagedSettings.shield-action-service',
     principalClass: 'ShieldActionExtension',
-    frameworks: ['ManagedSettings', 'ManagedSettingsUI'],
+    frameworks: ['ManagedSettings', 'ManagedSettingsUI', 'UserNotifications'],
+    shared: [],
   },
 ];
 
@@ -66,7 +69,7 @@ module.exports = function withPrayerOverlay(config) {
     // Step 3: Write extension files to disk and add targets
     for (const ext of EXTENSIONS) {
       const extBundleId = `${bundleId}.${ext.name}`;
-      writeExtensionFiles(iosDir, ext);
+      writeExtensionFiles(iosDir, ext, projectRoot);
       addExtensionTarget(project, ext, extBundleId);
     }
 
@@ -116,38 +119,31 @@ module.exports = function withPrayerOverlay(config) {
 // FILE GENERATION
 // =============================================================================
 
+// ios-native/ is the single source of truth for all Swift. Fail loudly rather
+// than shipping an Xcode project with stale or missing sources.
+function copyNativeSource(projectRoot, relativePath, destDir) {
+  const srcPath = path.join(projectRoot, 'ios-native', relativePath);
+  if (!fs.existsSync(srcPath)) {
+    throw new Error(`withPrayerOverlay: required native source missing: ${srcPath}`);
+  }
+  fs.copyFileSync(srcPath, path.join(destDir, path.basename(relativePath)));
+}
+
+const MAIN_TARGET_SOURCES = [
+  'prayer/PrayerScreenTimeManager.swift',
+  'prayer/PrayerScreenTimeManager.m',
+  'prayer/PrayerAppSelection.swift',
+  'shared/PrayerWindows.swift',
+  'shared/PrayerShield.swift',
+];
+
 function writeNativeModuleFiles(appDir, projectRoot) {
-  const srcDir = path.join(projectRoot, 'ios-native', 'prayer');
-
-  const filesToCopy = [
-    { src: 'PrayerScreenTimeManager.swift', dest: 'PrayerScreenTimeManager.swift' },
-    { src: 'PrayerScreenTimeManager.m', dest: 'PrayerScreenTimeManager.m' },
-    { src: 'PrayerAppSelection.swift', dest: 'PrayerAppSelection.swift' },
-  ];
-
-  for (const file of filesToCopy) {
-    const srcPath = path.join(srcDir, file.src);
-    const destPath = path.join(appDir, file.dest);
-
-    // ios-native/prayer/ is the single source of truth for the native module.
-    // Previously this fell back to an inline copy of the source embedded in
-    // this plugin, which silently drifted out of sync with the real module
-    // (it was missing setShieldActive / setPrayerSessionActive, so those JS
-    // calls failed at runtime). Fail loudly instead of shipping stale native
-    // code into the Xcode project.
-    if (!fs.existsSync(srcPath)) {
-      throw new Error(
-        `withPrayerOverlay: required native source missing: ${srcPath}\n` +
-          `The Screen Time native module cannot be built without it.`
-      );
-    }
-
-    fs.copyFileSync(srcPath, destPath);
-    console.log(`  ✅ Copied ${file.dest} to ${path.basename(appDir)}/`);
+  for (const source of MAIN_TARGET_SOURCES) {
+    copyNativeSource(projectRoot, source, appDir);
   }
 }
 
-function writeExtensionFiles(iosDir, ext) {
+function writeExtensionFiles(iosDir, ext, projectRoot) {
   const extDir = path.join(iosDir, ext.name);
   if (!fs.existsSync(extDir)) {
     fs.mkdirSync(extDir, { recursive: true });
@@ -165,11 +161,11 @@ function writeExtensionFiles(iosDir, ext) {
     getExtensionEntitlements()
   );
 
-  // Swift source
-  fs.writeFileSync(
-    path.join(extDir, `${ext.name}.swift`),
-    getExtensionSwiftSource(ext.name)
-  );
+  // Swift sources
+  copyNativeSource(projectRoot, `extensions/${ext.name}.swift`, extDir);
+  for (const shared of ext.shared) {
+    copyNativeSource(projectRoot, `shared/${shared}`, extDir);
+  }
 
   console.log(`  ✅ Created ${ext.name}/ with source, Info.plist, and entitlements`);
 }
@@ -183,6 +179,8 @@ function addNativeModuleToMainTarget(project, projectName) {
     { name: 'PrayerScreenTimeManager.swift', type: 'sourcecode.swift' },
     { name: 'PrayerScreenTimeManager.m', type: 'sourcecode.c.objc' },
     { name: 'PrayerAppSelection.swift', type: 'sourcecode.swift' },
+    { name: 'PrayerWindows.swift', type: 'sourcecode.swift' },
+    { name: 'PrayerShield.swift', type: 'sourcecode.swift' },
   ];
 
   const objects = project.hash.project.objects;
@@ -195,23 +193,34 @@ function addNativeModuleToMainTarget(project, projectName) {
   const sourcesPhaseKey = findSourcesBuildPhase(objects, mainTargetUuid);
 
   for (const file of files) {
-    // Check if already added
-    if (fileReferenceExists(objects, file.name)) {
-      console.log(`  ℹ️  ${file.name} already in project`);
+    // A PBXFileReference on its own is NOT enough. A project can carry a
+    // reference with no matching PBXBuildFile, in which case the source shows
+    // up in the Xcode group but is never compiled. That is exactly how
+    // PrayerAppSelection.swift came to be absent from the binary while
+    // sitting on disk, which made selectAppsToBlock() fail to compile. Key
+    // the check on Sources-phase membership instead, and repair a dangling
+    // reference rather than skipping it forever.
+    if (sourcesPhaseKey && sourceFileIsCompiled(objects, sourcesPhaseKey, file.name)) {
+      console.log(`  ℹ️  ${file.name} already compiled into the main target`);
       continue;
     }
 
-    // Create PBXFileReference
-    const fileRefUuid = project.generateUuid();
-    objects['PBXFileReference'][fileRefUuid] = {
-      isa: 'PBXFileReference',
-      fileEncoding: 4,
-      lastKnownFileType: file.type,
-      name: file.name,
-      path: `${projectName}/${file.name}`,
-      sourceTree: '"<group>"',
-    };
-    objects['PBXFileReference'][fileRefUuid + '_comment'] = file.name;
+    // Reuse an existing reference so repairing a dangling one cannot leave a
+    // duplicate entry in the group.
+    let fileRefUuid = findFileReferenceUuid(objects, file.name);
+    const hadFileRef = !!fileRefUuid;
+    if (!fileRefUuid) {
+      fileRefUuid = project.generateUuid();
+      objects['PBXFileReference'][fileRefUuid] = {
+        isa: 'PBXFileReference',
+        fileEncoding: 4,
+        lastKnownFileType: file.type,
+        name: file.name,
+        path: `${projectName}/${file.name}`,
+        sourceTree: '"<group>"',
+      };
+      objects['PBXFileReference'][fileRefUuid + '_comment'] = file.name;
+    }
 
     // Create PBXBuildFile
     const buildFileUuid = project.generateUuid();
@@ -223,7 +232,7 @@ function addNativeModuleToMainTarget(project, projectName) {
     objects['PBXBuildFile'][buildFileUuid + '_comment'] = `${file.name} in Sources`;
 
     // Add to Sacred group
-    if (sacredGroupKey) {
+    if (sacredGroupKey && !hadFileRef) {
       objects['PBXGroup'][sacredGroupKey].children.push({
         value: fileRefUuid,
         comment: file.name,
@@ -333,14 +342,31 @@ function addExtensionTarget(project, ext, bundleId) {
     }
   }
 
-  // Create PBXBuildFile for the Swift source
-  const buildFileUuid = project.generateUuid();
-  objects['PBXBuildFile'][buildFileUuid] = {
-    isa: 'PBXBuildFile',
-    fileRef: swiftFileRefUuid,
-    fileRef_comment: `${ext.name}.swift`,
-  };
-  objects['PBXBuildFile'][buildFileUuid + '_comment'] = `${ext.name}.swift in Sources`;
+  // Shared sources compiled into this extension
+  const sourceRefs = [{ uuid: swiftFileRefUuid, name: `${ext.name}.swift` }];
+  for (const shared of ext.shared) {
+    const uuid = project.generateUuid();
+    objects['PBXFileReference'][uuid] = {
+      isa: 'PBXFileReference',
+      lastKnownFileType: 'sourcecode.swift',
+      path: `"${shared}"`,
+      sourceTree: '"<group>"',
+    };
+    objects['PBXFileReference'][uuid + '_comment'] = shared;
+    objects['PBXGroup'][groupUuid].children.push({ value: uuid, comment: shared });
+    sourceRefs.push({ uuid, name: shared });
+  }
+
+  const sourceBuildFiles = sourceRefs.map(({ uuid, name }) => {
+    const buildFileUuid = project.generateUuid();
+    objects['PBXBuildFile'][buildFileUuid] = {
+      isa: 'PBXBuildFile',
+      fileRef: uuid,
+      fileRef_comment: name,
+    };
+    objects['PBXBuildFile'][buildFileUuid + '_comment'] = `${name} in Sources`;
+    return { value: buildFileUuid, comment: `${name} in Sources` };
+  });
 
   // Create Sources build phase for the extension target
   const sourcesBPUuid = project.generateUuid();
@@ -348,9 +374,7 @@ function addExtensionTarget(project, ext, bundleId) {
   objects['PBXSourcesBuildPhase'][sourcesBPUuid] = {
     isa: 'PBXSourcesBuildPhase',
     buildActionMask: 2147483647,
-    files: [
-      { value: buildFileUuid, comment: `${ext.name}.swift in Sources` },
-    ],
+    files: sourceBuildFiles,
     runOnlyForDeploymentPostprocessing: 0,
   };
   objects['PBXSourcesBuildPhase'][sourcesBPUuid + '_comment'] = 'Sources';
@@ -431,6 +455,23 @@ function findSourcesBuildPhase(objects, targetUuid) {
   return null;
 }
 
+function findFileReferenceUuid(objects, fileName) {
+  const refs = objects['PBXFileReference'];
+  for (const key in refs) {
+    if (typeof refs[key] === 'string') continue;
+    if (refs[key].name === fileName || refs[key].name === `"${fileName}"`) {
+      return key;
+    }
+  }
+  return null;
+}
+
+function sourceFileIsCompiled(objects, sourcesPhaseKey, fileName) {
+  const phase = objects['PBXSourcesBuildPhase'][sourcesPhaseKey];
+  if (!phase || !phase.files) return false;
+  return phase.files.some((f) => (f.comment || '').includes(fileName));
+}
+
 function fileReferenceExists(objects, fileName) {
   const refs = objects['PBXFileReference'];
   for (const key in refs) {
@@ -494,205 +535,6 @@ function getExtensionEntitlements() {
   </dict>
 </plist>`;
 }
-
-function getExtensionSwiftSource(extensionName) {
-  switch (extensionName) {
-    case 'DeviceActivityMonitorExtension':
-      return DEVICE_ACTIVITY_MONITOR_SOURCE;
-    case 'ShieldConfigurationExtension':
-      return SHIELD_CONFIGURATION_SOURCE;
-    case 'ShieldActionExtension':
-      return SHIELD_ACTION_SOURCE;
-    default:
-      return '';
-  }
-}
-
-// =============================================================================
-// SWIFT SOURCE CODE
-// =============================================================================
-
-const DEVICE_ACTIVITY_MONITOR_SOURCE = `import Foundation
-import DeviceActivity
-import ManagedSettings
-import FamilyControls
-
-class DeviceActivityMonitorExtension: DeviceActivityMonitor {
-
-    let store = ManagedSettingsStore()
-    let sharedDefaults = UserDefaults(suiteName: "${APP_GROUP}")
-
-    override func intervalDidStart(for activity: DeviceActivityName) {
-        super.intervalDidStart(for: activity)
-
-        NSLog("🕌 Prayer time started: \\(activity.rawValue)")
-
-        applyConfiguredShield()
-
-        sharedDefaults?.set(true, forKey: "prayerActive")
-        sharedDefaults?.set(activity.rawValue, forKey: "currentActivity")
-        sharedDefaults?.set(Date().timeIntervalSince1970, forKey: "prayerStartTime")
-        sharedDefaults?.synchronize()
-
-        NSLog("✅ Shield activated")
-    }
-
-    /// Shields the apps, categories and sites the user picked in the system
-    /// app picker. The selection is written by the main app into the shared
-    /// App Group as an encoded FamilyActivitySelection; this extension runs in
-    /// its own process and can only reach it that way.
-    ///
-    /// Falls back to shielding everything when nothing has been picked yet, so
-    /// a prayer window is never silently a no-op.
-    private func applyConfiguredShield() {
-        guard let data = sharedDefaults?.data(forKey: "blocked_app_selection"),
-              let selection = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data),
-              !selection.applicationTokens.isEmpty
-                || !selection.categoryTokens.isEmpty
-                || !selection.webDomainTokens.isEmpty else {
-            NSLog("🛡 No app selection stored — shielding all apps")
-            store.shield.applications = nil
-            store.shield.applicationCategories = .all()
-            store.shield.webDomains = nil
-            store.shield.webDomainCategories = .all()
-            return
-        }
-
-        store.shield.applications =
-            selection.applicationTokens.isEmpty ? nil : selection.applicationTokens
-        store.shield.applicationCategories =
-            selection.categoryTokens.isEmpty ? nil : .specific(selection.categoryTokens)
-        store.shield.webDomains =
-            selection.webDomainTokens.isEmpty ? nil : selection.webDomainTokens
-        store.shield.webDomainCategories = nil
-    }
-
-    override func intervalDidEnd(for activity: DeviceActivityName) {
-        super.intervalDidEnd(for: activity)
-
-        NSLog("🕌 Prayer time ended: \\(activity.rawValue)")
-
-        store.shield.applications = nil
-        store.shield.applicationCategories = nil
-        store.shield.webDomains = nil
-        store.shield.webDomainCategories = nil
-
-        sharedDefaults?.set(false, forKey: "prayerActive")
-        sharedDefaults?.removeObject(forKey: "currentActivity")
-        sharedDefaults?.removeObject(forKey: "prayerStartTime")
-        sharedDefaults?.synchronize()
-
-        NSLog("✅ Shield deactivated")
-    }
-
-    override func intervalWillStartWarning(for activity: DeviceActivityName) {
-        super.intervalWillStartWarning(for: activity)
-        NSLog("⏰ Prayer time approaching: \\(activity.rawValue)")
-    }
-
-    override func intervalWillEndWarning(for activity: DeviceActivityName) {
-        super.intervalWillEndWarning(for: activity)
-        NSLog("⏰ Prayer time ending soon: \\(activity.rawValue)")
-    }
-}
-`;
-
-const SHIELD_CONFIGURATION_SOURCE = `import ManagedSettings
-import ManagedSettingsUI
-import UIKit
-
-class ShieldConfigurationExtension: ShieldConfigurationDataSource {
-
-    let sharedDefaults = UserDefaults(suiteName: "${APP_GROUP}")
-
-    override func configuration(shielding application: Application) -> ShieldConfiguration {
-        return buildShieldConfig()
-    }
-
-    override func configuration(shielding webDomain: WebDomain) -> ShieldConfiguration {
-        return buildShieldConfig()
-    }
-
-    override func configuration(shielding application: Application, in category: ActivityCategory) -> ShieldConfiguration {
-        return buildShieldConfig()
-    }
-
-    override func configuration(shielding webDomain: WebDomain, in category: ActivityCategory) -> ShieldConfiguration {
-        return buildShieldConfig()
-    }
-
-    private func buildShieldConfig() -> ShieldConfiguration {
-        let activityName = sharedDefaults?.string(forKey: "currentActivity") ?? "Prayer Time"
-        let displayName = activityName
-            .replacingOccurrences(of: "prayer_", with: "")
-            .capitalized
-
-        return ShieldConfiguration(
-            backgroundBlurStyle: .systemThickMaterial,
-            backgroundColor: UIColor(red: 0.04, green: 0.30, blue: 0.27, alpha: 0.95),
-            icon: UIImage(systemName: "moon.stars.fill"),
-            title: ShieldConfiguration.Label(
-                text: displayName,
-                color: .white
-            ),
-            subtitle: ShieldConfiguration.Label(
-                text: "It's time to pause and pray",
-                color: UIColor.white.withAlphaComponent(0.8)
-            ),
-            primaryButtonLabel: ShieldConfiguration.Label(
-                text: "Begin Prayer",
-                color: .white
-            ),
-            primaryButtonBackgroundColor: UIColor(red: 0.10, green: 0.61, blue: 0.56, alpha: 1.0),
-            secondaryButtonLabel: ShieldConfiguration.Label(
-                text: "Not Now",
-                color: UIColor.white.withAlphaComponent(0.7)
-            )
-        )
-    }
-}
-`;
-
-const SHIELD_ACTION_SOURCE = `import Foundation
-import ManagedSettings
-import ManagedSettingsUI
-
-class ShieldActionExtension: ShieldActionDelegate {
-
-    let sharedDefaults = UserDefaults(suiteName: "${APP_GROUP}")
-
-    override func handle(action: ShieldAction, for application: ApplicationToken, completionHandler: @escaping (ShieldActionResponse) -> Void) {
-        handleAction(action, completionHandler: completionHandler)
-    }
-
-    override func handle(action: ShieldAction, for webDomain: WebDomainToken, completionHandler: @escaping (ShieldActionResponse) -> Void) {
-        handleAction(action, completionHandler: completionHandler)
-    }
-
-    override func handle(action: ShieldAction, for category: ActivityCategoryToken, completionHandler: @escaping (ShieldActionResponse) -> Void) {
-        handleAction(action, completionHandler: completionHandler)
-    }
-
-    private func handleAction(_ action: ShieldAction, completionHandler: @escaping (ShieldActionResponse) -> Void) {
-        switch action {
-        case .primaryButtonPressed:
-            NSLog("🙏 User tapped Begin Prayer")
-            sharedDefaults?.set(true, forKey: "userWantsToPray")
-            sharedDefaults?.synchronize()
-            completionHandler(.defer)
-
-        case .secondaryButtonPressed:
-            NSLog("❌ User dismissed prayer shield")
-            sharedDefaults?.set(false, forKey: "userWantsToPray")
-            sharedDefaults?.synchronize()
-            completionHandler(.close)
-
-        @unknown default:
-            completionHandler(.close)
-        }
-    }
-}
-`;
 
 // =============================================================================
 // ANDROID NATIVE FILE COPYING

@@ -22,6 +22,8 @@ interface PrayerState {
   // Actions
   showLockScreen: (scheduleName?: string, prayerId?: string, scheduleId?: string, duration?: number) => void;
   hideLockScreen: () => void;
+  /** Takes the overlay down while keeping which prayer is being prayed. */
+  startSession: () => void;
 
   // Schedule management
   addSchedule: (schedule: Omit<PrayerSchedule, 'id'>) => Promise<void>;
@@ -68,6 +70,10 @@ export const usePrayerStore = create<PrayerState>((set, get) => ({
   notificationIds: {},
 
   showLockScreen: (scheduleName, prayerId, scheduleId, duration) => {
+    // Never cover a prayer already in progress.
+    const { isLockScreenVisible, currentScheduleId } = get();
+    if (!isLockScreenVisible && currentScheduleId) return;
+
     set({
       isLockScreenVisible: true,
       currentScheduleName: scheduleName || 'Prayer Time',
@@ -76,6 +82,8 @@ export const usePrayerStore = create<PrayerState>((set, get) => ({
       currentDuration: duration || 5,
     });
   },
+
+  startSession: () => set({ isLockScreenVisible: false }),
 
   hideLockScreen: () => {
     set({

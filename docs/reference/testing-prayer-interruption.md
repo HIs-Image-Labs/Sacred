@@ -53,9 +53,6 @@ Since you're on Mac, you could test iOS in the simulator (though Screen Time fea
 # Generate iOS project
 npx expo prebuild --platform ios --clean
 
-# Copy iOS files
-node scripts/copy-ios-native-files.js
-
 # Install pods
 cd ios && pod install && cd ..
 

@@ -45,7 +45,9 @@ Shielding is Apple's built-in feature that:
 ### Native iOS Code
 - `ios-native/prayer/PrayerScreenTimeManager.swift` - Main Screen Time manager
 - `ios-native/prayer/PrayerScreenTimeManager.m` - Objective-C bridge
-- `ios-native/prayer/PrayerActivityMonitor.swift` - DeviceActivity monitor extension
+- `ios-native/shared/PrayerWindows.swift` - When a prayer blocks (tested by `scripts/test-ios-native.sh`)
+- `ios-native/shared/PrayerShield.swift` - Applies and lifts the block
+- `ios-native/extensions/` - DeviceActivity monitor, block screen and its buttons
 
 ### Integration
 - `services/iosScreenTime.ts` - TypeScript bridge
@@ -79,9 +81,6 @@ Once approved:
 ```bash
 # Generate iOS project
 npx expo prebuild --clean
-
-# Copy iOS native files
-node scripts/copy-ios-native-files.js
 
 # Install iOS pods
 cd ios && pod install && cd ..
@@ -124,22 +123,21 @@ Go to Prayer Schedule and add prayers with:
 - Time (e.g., 7:00 AM)
 - Duration (e.g., 15 minutes)
 
-#### 3. Automatic Blocking
+#### 3. Pray to Unlock
 At 7:00 AM:
-- iOS automatically shields Instagram & TikTok
-- Apps show system overlay preventing access
-- User can't bypass without removing shield
-- After 15 minutes, shield auto-removes
+- iOS blocks the chosen apps, even if Sacred is closed
+- "Begin Prayer" on the block screen sends a notification that opens Sacred
+- "Complete Prayer" becomes available once the prayer's set length has passed
+- Completing it unblocks immediately
+- If ignored, apps unblock after 15 minutes, or the prayer's length if longer
+  (15 minutes is the shortest window iOS allows)
 
 ### For Developers
 
-#### Initialize on App Start
-```typescript
-import { initializePrayerInterruption } from '@/services/prayerInterruption';
-
-// In app/_layout.tsx
-await initializePrayerInterruption(prayerSchedule);
-```
+#### Scheduling
+`hooks/useShieldSync.ts` registers the signed-in account's schedule with iOS
+once it has loaded. `hooks/useActivePrayer.ts` shows the lock screen when
+Sacred opens during a blocked window.
 
 #### Check Authorization
 ```typescript
@@ -186,53 +184,8 @@ DeviceActivityCenter().startMonitoring(activityName, during: schedule)
 ```
 
 ### 4. Automatic Shielding
-```swift
-// In PrayerActivityMonitor.swift
-override func intervalDidStart(for activity: DeviceActivityName) {
-  // Prayer time started!
-  store.shield.applications = .all()  // Block all selected apps
-  
-  // Notify Sacred app
-  NotificationCenter.post("PrayerTimeStarted")
-}
-
-override func intervalDidEnd(for activity: DeviceActivityName) {
-  // Prayer time ended
-  store.shield.applications = nil  // Unblock apps
-  
-  NotificationCenter.post("PrayerTimeEnded")
-}
-```
-
-## 🎨 User Experience
-
-### Before Prayer Time (5 min warning)
-```
-User is browsing Instagram...
-
-⏰ Notification: "Prayer time in 5 minutes - Morning Prayer"
-```
-
-### At Prayer Time (7:00 AM)
-```
-User still on Instagram...
-
-📱 Instagram screen darkens
-🛡️ Shield overlay appears:
-   "This app is restricted"
-   "Time to pause for Morning Prayer"
-   [Cannot access app]
-
-Sacred app opens with prayer lock screen:
-   "Time for Morning Prayer"
-   [Begin Prayer] [Not Now]
-```
-
-### After Prayer (7:15 AM)
-```
-Shield automatically removed
-✅ Instagram accessible again
-```
+The monitor extension calls `PrayerShield.refresh()` at the start and end of
+each window. Apps are blocked while any window is open and not yet prayed.
 
 ## ⚖️ iOS vs Android Comparison
 
