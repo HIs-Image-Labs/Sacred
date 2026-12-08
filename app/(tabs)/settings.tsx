@@ -57,7 +57,7 @@ export default function SettingsScreen() {
           try {
             setIsSigningOut(true);
             await signOut();
-            router.replace('/(onboarding)');
+            router.replace('/(onboarding)/welcome');
           } catch {
             Alert.alert('Error', 'Failed to sign out. Please try again.');
           } finally {

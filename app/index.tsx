@@ -36,7 +36,7 @@ export default function Index() {
   }
 
   if (!isAuthenticated) {
-    return <Redirect href="/(onboarding)" />;
+    return <Redirect href="/(onboarding)/welcome" />;
   }
 
   if (!isOnboarded) {
