@@ -1,220 +1,522 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
-  FadeIn,
-} from 'react-native-reanimated';
-import { Button } from '@/components/ui/Button';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
 import { useAuthStore } from '@/store/useAuthStore';
-import { scriptures } from '@/constants/prayers';
+import { usePrayerStore } from '@/store/usePrayerStore';
+import { getUserPrayerById } from '@/lib/database';
+import { removeAppShield } from '@/services/prayerInterruption';
+import { getDailyScripture } from '@/lib/home';
+import {
+  MINIMUM_PRAYER_SECONDS,
+  extendTarget,
+  formatTimer,
+  getPendingScheduledPrayer,
+  getScheduledDurationMinutes,
+  getSessionProgress,
+} from '@/lib/prayerSession';
+import { PrayerMode, UserPrayer } from '@/types';
 
-const MINIMUM_PRAYER_TIME = 30;
+/**
+ * The app's one prayer session screen.
+ *
+ * It answers at /(modals)/active-prayer and serves both ways into a prayer:
+ *
+ *  - A scheduled prayer, via the lock screen in app/_layout.tsx. Apps are
+ *    shielded, so completing the prayer is what unblocks them, and the prayer
+ *    cannot be completed early. usePrayerStore holds which prayer this is.
+ *  - A prayer the user chose, via Home and the intercept screen. Nothing is
+ *    shielded; the only gate is MINIMUM_PRAYER_SECONDS.
+ *
+ * There used to be two screens for this — app/prayer-session.tsx for the first
+ * path and this one for the second — which meant two timers, two ideas of how
+ * long a prayer lasts, and only one of them able to unblock anything.
+ */
+
+/** Names this screen's hold on the screen lock, so it releases only its own. */
+const KEEP_AWAKE_TAG = 'sacred-active-prayer';
+
+const PROGRESS_DOTS = 5;
+
+const MODES: { mode: PrayerMode; label: string; icon: 'volume-mute' | 'book' | 'create' }[] = [
+  { mode: 'silent', label: 'Silent', icon: 'volume-mute' },
+  { mode: 'scripture', label: 'Scripture', icon: 'book' },
+  { mode: 'written', label: 'Journal', icon: 'create' },
+];
 
 export default function ActivePrayerScreen() {
   const router = useRouter();
-  const { completePrayer } = useAppStore();
-  const userId = useAuthStore((state) => state.user?.id);
-  const [seconds, setSeconds] = useState(0);
-  const [scriptureIndex, setScriptureIndex] = useState(0);
+  const {
+    hideLockScreen,
+    currentScheduleName,
+    currentScheduleId,
+    currentPrayerId,
+    currentDuration,
+  } = usePrayerStore();
+  const { user } = useAuthStore();
 
-  const showAmen = seconds >= MINIMUM_PRAYER_TIME;
-  const progress = Math.min(seconds / 120, 1);
+  const completePrayer = useAppStore((state) => state.completePrayer);
+  const dismissIntercept = useAppStore((state) => state.dismissIntercept);
+  const prayerSchedule = useAppStore((state) => state.settings.prayerSchedule);
+  const todaysPrayers = useAppStore((state) => state.todaysPrayers);
 
+  /**
+   * When the prayer began.
+   *
+   * Taken from the store's in-progress prayer when there is one, so returning
+   * to this screen from Home resumes the prayer instead of restarting its
+   * clock. Frozen at mount so completing the prayer — which clears
+   * currentPrayer — cannot move the start time out from under the timer.
+   */
+  const [startedAt] = useState(
+    () => useAppStore.getState().currentPrayer?.startedAt ?? new Date()
+  );
+
+  const [elapsedSeconds, setElapsedSeconds] = useState(() => secondsSince(startedAt));
+  const [mode, setMode] = useState<PrayerMode>('silent');
+  const [selectedPrayer, setSelectedPrayer] = useState<UserPrayer | null>(null);
+  const [extendedTargetSeconds, setExtendedTargetSeconds] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Derived from the clock rather than counted up, so a tick the OS delays or
+  // drops cannot make the prayer look shorter than it was.
   useEffect(() => {
-    const interval = setInterval(() => setSeconds(s => s + 1), 1000);
+    const interval = setInterval(() => setElapsedSeconds(secondsSince(startedAt)), 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [startedAt]);
 
+  /**
+   * Holds the screen awake for as long as the prayer is running.
+   *
+   * A silent prayer involves no touching, so the display would dim and the
+   * phone lock part way through — the app asking for stillness and then
+   * punishing it. Released when the session ends or the screen goes away.
+   */
+  const sessionActive = !saveError;
   useEffect(() => {
-    if (seconds > 0 && seconds % 30 === 0) {
-      setScriptureIndex(i => (i + 1) % scriptures.length);
-    }
-  }, [seconds]);
+    if (!sessionActive) return;
 
-  const formatTime = (totalSeconds: number) => {
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
+    void activateKeepAwakeAsync(KEEP_AWAKE_TAG);
+    return () => {
+      void deactivateKeepAwake(KEEP_AWAKE_TAG);
+    };
+  }, [sessionActive]);
+
+  // The schedule can name a prayer of the user's to pray; it opens on it.
+  useEffect(() => {
+    if (!currentPrayerId) return;
+
+    let cancelled = false;
+    getUserPrayerById(currentPrayerId)
+      .then((prayer) => {
+        if (cancelled || !prayer) return;
+        setSelectedPrayer(prayer);
+        setMode('scripture');
+      })
+      .catch((error) => console.error('Error fetching selected prayer:', error));
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPrayerId]);
+
+  // Leaving by any route, including swipe-back, ends the lock screen session.
+  useEffect(() => () => hideLockScreen(), []);
+
+  /**
+   * How long the user must pray before they can finish.
+   *
+   * A scheduled prayer runs its set length, because that is what holds the
+   * shield up. A prayer the user chose only has to clear the shortest prayer
+   * that counts.
+   */
+  const scheduledSeconds = currentScheduleId ? Math.max(0, currentDuration) * 60 : 0;
+  const requiredSeconds = currentScheduleId ? scheduledSeconds : MINIMUM_PRAYER_SECONDS;
+  const remainingSeconds = Math.max(requiredSeconds - elapsedSeconds, 0);
+
+  // The length this prayer is meant to run, which the progress indicator tracks.
+  // Falls back to the prayer the day plan says is due, so a prayer the user
+  // chose shows the same length the intercept screen just offered them.
+  const pendingPrayer = useMemo(
+    () => getPendingScheduledPrayer(prayerSchedule, todaysPrayers, new Date()),
+    [prayerSchedule, todaysPrayers]
+  );
+  const baseTargetSeconds =
+    (currentScheduleId && currentDuration > 0
+      ? currentDuration
+      : getScheduledDurationMinutes(pendingPrayer)) * 60;
+  const targetSeconds = extendedTargetSeconds ?? baseTargetSeconds;
+
+  const progress = getSessionProgress(elapsedSeconds, targetSeconds);
+  const filledDots = Math.floor(progress * PROGRESS_DOTS);
+
+  const dayKey = new Date().toDateString();
+  const scripture = useMemo(() => getDailyScripture(new Date(dayKey)), [dayKey]);
+
+  const handleExtend = () => {
+    setExtendedTargetSeconds(extendTarget(targetSeconds, elapsedSeconds));
   };
 
-  const handleAmen = () => {
-    void completePrayer(userId);
+  const handleComplete = async () => {
+    if (isSaving) return;
+
+    // Checked before anything is recorded: an unauthenticated prayer has no
+    // account to belong to, and the shield stays up rather than being lifted
+    // for a session nothing can vouch for.
+    if (!user) {
+      setSaveError(true);
+      return;
+    }
+
+    setIsSaving(true);
+
+    const saved = await completePrayer(user.id, {
+      startedAt,
+      durationSeconds: elapsedSeconds,
+      mode,
+      triggeredBy: currentScheduleName,
+      tags: [],
+    });
+
+    // Unblocks whether or not the save worked. A Supabase outage must not leave
+    // the user's apps shielded with no way out.
+    if (currentScheduleId) {
+      await removeAppShield(currentScheduleId).catch(() => {});
+    }
+
+    if (!saved) {
+      setIsSaving(false);
+      setSaveError(true);
+      return;
+    }
+
     router.replace('/(modals)/prayer-complete');
   };
 
-  const currentScripture = scriptures[scriptureIndex];
-  const progressDots = 5;
-  const filledDots = Math.floor(progress * progressDots);
+  const handleLeave = () => {
+    // The shield stays on — the user chose to leave without praying.
+    dismissIntercept();
+    hideLockScreen();
+    router.back();
+  };
+
+  const handleErrorAcknowledged = () => {
+    hideLockScreen();
+    router.back();
+  };
+
+  if (saveError) {
+    return (
+      <LinearGradient colors={colors.gradient.activePrayer} style={styles.container}>
+        <SafeAreaView style={[styles.safeArea, styles.centred]}>
+          <Ionicons name="warning-outline" size={72} color={colors.text.secondary} />
+          <Text style={styles.errorTitle}>Could not save session</Text>
+          <Text style={styles.errorBody}>
+            {currentScheduleId
+              ? 'Your prayer time was not recorded. Your apps will be unblocked.'
+              : 'Your prayer time was not recorded.'}
+          </Text>
+          <Pressable
+            style={styles.primaryButton}
+            onPress={handleErrorAcknowledged}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss the save error and go back"
+          >
+            <Text style={styles.primaryButtonText}>OK</Text>
+          </Pressable>
+        </SafeAreaView>
+      </LinearGradient>
+    );
+  }
 
   return (
-    <View style={styles.container}>
-      <LinearGradient
-        colors={colors.gradient.activePrayer}
-        style={styles.gradient}
-      >
-        {/* Teal ambient glow */}
-        <View style={styles.glowContainer}>
-          <LinearGradient
-            colors={['transparent', 'rgba(13,148,136,0.2)']}
-            style={styles.glow}
-          />
-        </View>
-
-        <SafeAreaView style={styles.safeArea}>
-          {/* Timer */}
-          <View style={styles.timerContainer}>
-            <Text style={styles.timer}>{formatTime(seconds)}</Text>
-          </View>
-
-          {/* Prayer content */}
-          <View style={styles.content}>
-            <View style={styles.iconContainer}>
-              <Ionicons name="leaf-outline" size={36} color={colors.accent.primary} />
-            </View>
-
-            <Animated.View
-              key={scriptureIndex}
-              entering={FadeIn.duration(500)}
-              style={styles.scriptureContainer}
+    <LinearGradient colors={colors.gradient.activePrayer} style={styles.container}>
+      <SafeAreaView style={styles.safeArea}>
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={styles.header}>
+            <Pressable
+              onPress={handleLeave}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Leave prayer"
             >
-              <Text style={styles.scripture}>"{currentScripture.text}"</Text>
-              <Text style={styles.reference}>— {currentScripture.reference}</Text>
-            </Animated.View>
+              <Ionicons name="close" size={28} color={colors.text.primary} />
+            </Pressable>
+            <Text style={styles.headerTitle}>{currentScheduleName || 'Prayer Time'}</Text>
+            <View style={styles.headerSpacer} />
           </View>
 
-          {/* Progress dots */}
-          <View style={styles.progressContainer}>
-            {Array.from({ length: progressDots }).map((_, i) => (
+          <View style={styles.timerSection}>
+            <Text style={styles.timer} accessibilityLabel={`${elapsedSeconds} seconds in prayer`}>
+              {formatTimer(elapsedSeconds)}
+            </Text>
+            <Text style={styles.timerTarget}>of {formatTimer(targetSeconds)}</Text>
+          </View>
+
+          <View style={styles.progressRow}>
+            {Array.from({ length: PROGRESS_DOTS }).map((_, index) => (
               <View
-                key={i}
-                style={[styles.progressDot, i < filledDots && styles.progressDotFilled]}
+                key={index}
+                style={[styles.progressDot, index < filledDots && styles.progressDotFilled]}
               />
             ))}
           </View>
 
-          {/* Actions */}
-          <View style={styles.actions}>
-            {showAmen ? (
-              <Animated.View entering={FadeIn.duration(500)}>
-                <Button title="Amen" onPress={handleAmen} />
-              </Animated.View>
-            ) : (
-              <View style={styles.waitingContainer}>
-                <Text style={styles.waitingText}>
-                  {MINIMUM_PRAYER_TIME - seconds}s until Amen
+          <View style={styles.modeRow}>
+            {MODES.map(({ mode: value, label, icon }) => {
+              const isActive = mode === value;
+              return (
+                <Pressable
+                  key={value}
+                  style={[styles.modeButton, isActive && styles.modeButtonActive]}
+                  onPress={() => setMode(value)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Pray in ${label.toLowerCase()} mode`}
+                  accessibilityState={{ selected: isActive }}
+                >
+                  <Ionicons
+                    name={icon}
+                    size={22}
+                    color={isActive ? colors.background : colors.text.primary}
+                  />
+                  <Text style={[styles.modeLabel, isActive && styles.modeLabelActive]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.contentCard}>
+            {mode === 'silent' && (
+              <View style={styles.silentContent}>
+                <Ionicons name="hand-right" size={52} color={colors.accent.primary} />
+                <Text style={styles.silentText}>
+                  Take this time to pray in silence. Focus on God's presence and let your thoughts
+                  become prayers.
                 </Text>
               </View>
             )}
 
-            <TouchableOpacity style={styles.extendButton}>
-              <Text style={styles.extendText}>Extend prayer</Text>
-            </TouchableOpacity>
+            {mode === 'scripture' && (
+              <View style={styles.scriptureContent}>
+                {selectedPrayer ? (
+                  <>
+                    <Text style={styles.prayerTitle}>{selectedPrayer.title}</Text>
+                    <Text style={styles.scriptureText}>
+                      {selectedPrayer.fullText || selectedPrayer.excerpt}
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.scriptureText}>"{scripture.text}"</Text>
+                    <Text style={styles.scriptureReference}>— {scripture.reference}</Text>
+                  </>
+                )}
+              </View>
+            )}
+
+            {mode === 'written' && (
+              <View style={styles.silentContent}>
+                <Ionicons name="create-outline" size={52} color={colors.accent.primary} />
+                <Text style={styles.silentText}>Journal mode coming soon...</Text>
+              </View>
+            )}
           </View>
-        </SafeAreaView>
-      </LinearGradient>
-    </View>
+
+          <View style={styles.actions}>
+            <Pressable
+              style={[styles.primaryButton, remainingSeconds > 0 && styles.primaryButtonLocked]}
+              onPress={handleComplete}
+              disabled={remainingSeconds > 0 || isSaving}
+              accessibilityRole="button"
+              accessibilityLabel={
+                remainingSeconds > 0
+                  ? `Keep praying for another ${remainingSeconds} seconds`
+                  : 'Finish this prayer'
+              }
+              accessibilityState={{ disabled: remainingSeconds > 0 || isSaving }}
+            >
+              <Text style={styles.primaryButtonText}>
+                {remainingSeconds > 0 ? `Keep praying · ${formatTimer(remainingSeconds)}` : 'Amen'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.extendButton}
+              onPress={handleExtend}
+              accessibilityRole="button"
+              accessibilityLabel="Extend this prayer by five minutes"
+            >
+              <Text style={styles.extendText}>Extend prayer</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    </LinearGradient>
   );
+}
+
+function secondsSince(startedAt: Date): number {
+  return Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 1000));
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  gradient: {
-    flex: 1,
-  },
-  glowContainer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: '50%',
-  },
-  glow: {
-    flex: 1,
-  },
   safeArea: {
     flex: 1,
-    paddingHorizontal: 24,
   },
-  timerContainer: {
+  centred: {
+    justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 40,
+    paddingHorizontal: 24,
+    gap: 16,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: 24,
+    paddingBottom: 20,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 12,
+    marginBottom: 28,
+  },
+  headerTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  headerSpacer: {
+    width: 28,
+  },
+  timerSection: {
+    alignItems: 'center',
     marginBottom: 20,
   },
   timer: {
     fontSize: 64,
     fontWeight: '200',
-    color: '#FFFFFF',
+    color: colors.text.primary,
     letterSpacing: 4,
+    fontVariant: ['tabular-nums'],
   },
-  content: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
+  timerTarget: {
+    fontSize: 14,
+    color: colors.text.tertiary,
+    marginTop: 4,
   },
-  iconContainer: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: colors.accent.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 40,
-  },
-  scriptureContainer: {
-    paddingHorizontal: 20,
-  },
-  scripture: {
-    fontSize: 24,
-    fontStyle: 'italic',
-    color: '#FFFFFF',
-    textAlign: 'center',
-    lineHeight: 36,
-    marginBottom: 16,
-  },
-  reference: {
-    fontSize: 15,
-    color: 'rgba(255,255,255,0.5)',
-    textAlign: 'center',
-  },
-  progressContainer: {
+  progressRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 8,
-    marginBottom: 40,
+    marginBottom: 28,
   },
   progressDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: colors.border,
   },
   progressDotFilled: {
     backgroundColor: colors.accent.primary,
   },
-  actions: {
-    paddingBottom: 20,
+  modeRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 24,
   },
-  waitingContainer: {
+  modeButton: {
+    flex: 1,
     backgroundColor: colors.surface,
-    paddingVertical: 18,
-    borderRadius: 9999,
+    borderRadius: 16,
+    paddingVertical: 14,
     alignItems: 'center',
+    gap: 6,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  waitingText: {
+  modeButtonActive: {
+    backgroundColor: colors.accent.primary,
+    borderColor: colors.accent.primary,
+  },
+  modeLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  modeLabelActive: {
+    color: colors.background,
+  },
+  contentCard: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    padding: 24,
+    marginBottom: 24,
+    minHeight: 200,
+    justifyContent: 'center',
+  },
+  silentContent: {
+    alignItems: 'center',
+    gap: 18,
+  },
+  silentText: {
+    fontSize: 16,
+    lineHeight: 24,
+    color: colors.text.secondary,
+    textAlign: 'center',
+  },
+  scriptureContent: {
+    gap: 14,
+  },
+  prayerTitle: {
+    fontSize: 21,
+    fontWeight: '600',
+    color: colors.text.primary,
+    textAlign: 'center',
+  },
+  scriptureText: {
+    fontSize: 19,
+    lineHeight: 29,
+    color: colors.text.primary,
+    fontStyle: 'italic',
+    textAlign: 'center',
+  },
+  scriptureReference: {
+    fontSize: 14,
     color: colors.text.tertiary,
-    fontSize: 15,
+    textAlign: 'center',
+  },
+  actions: {
+    marginTop: 'auto',
+  },
+  primaryButton: {
+    backgroundColor: colors.accent.primary,
+    borderRadius: 9999,
+    paddingVertical: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryButtonLocked: {
+    backgroundColor: colors.surfaceElevated,
+  },
+  primaryButtonText: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: colors.text.primary,
   },
   extendButton: {
     paddingVertical: 16,
@@ -222,6 +524,19 @@ const styles = StyleSheet.create({
   },
   extendText: {
     fontSize: 14,
-    color: 'rgba(255,255,255,0.4)',
+    color: colors.text.tertiary,
+  },
+  errorTitle: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: colors.text.primary,
+    textAlign: 'center',
+  },
+  errorBody: {
+    fontSize: 16,
+    lineHeight: 24,
+    color: colors.text.secondary,
+    textAlign: 'center',
+    marginBottom: 16,
   },
 });

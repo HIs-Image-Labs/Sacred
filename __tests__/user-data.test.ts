@@ -29,7 +29,9 @@ beforeEach(() => {
   useAppStore.setState(fresh, true);
   (db.getUserStats as jest.Mock).mockResolvedValue(stats);
   (db.getTodaysPrayerSessions as jest.Mock).mockResolvedValue([
-    { id: 's1', startedAt: new Date(), completedAt: new Date(), duration: 5, triggeredBy: 'Morning Prayer', completed: true },
+    // lib/database hands durations back in seconds: it converts the stored
+    // minutes once, on the way out.
+    { id: 's1', startedAt: new Date(), completedAt: new Date(), duration: 300, triggeredBy: 'Morning Prayer', completed: true },
   ]);
 });
 
@@ -50,7 +52,8 @@ it("loads the account's stats and today's prayers", async () => {
   expect(state.stats.totalPrayers).toBe(4);
   // Monday first, as the Journey chart draws it.
   expect(state.stats.weeklyPrayers).toEqual([1, 2, 3, 4, 5, 6, 7]);
-  // Stored in minutes, held in seconds.
+  // Seconds, unchanged — the store no longer scales what the database layer
+  // already converted.
   expect(state.todaysPrayers[0].duration).toBe(300);
 });
 

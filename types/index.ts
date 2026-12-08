@@ -35,14 +35,25 @@ export interface BlockedAppSelectionResult extends BlockedAppSelection {
   cancelled: boolean;
 }
 
+/** How the user chose to pray this session. */
+export type PrayerMode = 'silent' | 'scripture' | 'written';
+
 export interface PrayerSession {
   id: string;
   startedAt: Date;
   completedAt: Date | null;
+  /**
+   * SECONDS of prayer.
+   *
+   * Seconds everywhere in the app: the shortest prayer that counts is 30
+   * seconds, so whole minutes cannot represent a real session. lib/database.ts
+   * is the only place that converts, to and from the whole minutes the
+   * prayer_sessions.duration column holds.
+   */
   duration: number;
   triggeredBy: string | null;
   completed: boolean;
-  mode?: 'silent' | 'scripture' | 'written';
+  mode?: PrayerMode;
   journalEntry?: string;
   intent?: string;
   tags?: string[];

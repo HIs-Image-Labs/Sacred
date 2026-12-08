@@ -239,7 +239,7 @@ Edit `components/PrayerLockScreen.tsx`:
 
 ### Add More Prayer Modes
 
-Edit `app/prayer-session.tsx` and add new modes to the `mode` state.
+Edit `app/(modals)/active-prayer.tsx` and add new modes to its `MODES` list.
 
 ### Customize Notification Sound
 

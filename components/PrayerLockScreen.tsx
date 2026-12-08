@@ -83,7 +83,12 @@ export function PrayerLockScreen({
         <View style={styles.header}>
           <Text style={styles.time}>{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>
           {onDismiss && (
-            <Pressable onPress={onDismiss} style={styles.dismissButton}>
+            <Pressable
+              onPress={onDismiss}
+              style={styles.dismissButton}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss this prayer reminder"
+            >
               <Ionicons name="close-circle-outline" size={28} color="rgba(255,255,255,0.7)" />
             </Pressable>
           )}
@@ -128,6 +133,8 @@ export function PrayerLockScreen({
             <Pressable
               style={styles.primaryButton}
               onPress={handleStartPrayer}
+              accessibilityRole="button"
+              accessibilityLabel="Begin this prayer"
             >
               <LinearGradient
                 colors={['#fff', '#f0f0f0']}
@@ -142,6 +149,8 @@ export function PrayerLockScreen({
               <Pressable
                 style={styles.secondaryButton}
                 onPress={onDismiss}
+                accessibilityRole="button"
+                accessibilityLabel="Skip this prayer for now"
               >
                 <Text style={styles.secondaryButtonText}>Not Now</Text>
               </Pressable>

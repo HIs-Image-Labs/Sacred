@@ -18,6 +18,7 @@ import {
 } from '@/services/notificationService';
 import { addPrayerCompletedListener, addPrayerDismissedListener } from '@/services/nativePrayerOverlay';
 import { createPrayerSession, updateUserStatsAfterPrayer } from '@/lib/database';
+import { buildNativePrayerRecord } from '@/lib/prayerSession';
 import { useActivePrayer } from '@/hooks/useActivePrayer';
 import { useShieldSync } from '@/hooks/useShieldSync';
 
@@ -73,21 +74,17 @@ export default function RootLayout() {
       if (!currentUser) return;
 
       const now = new Date();
-      const schedule = useAppStore.getState().settings.prayerSchedule.find(p => p.id === scheduleId);
-      const duration = schedule?.duration ?? 5;
-      const startedAt = new Date(now.getTime() - duration * 60 * 1000);
+      // Seconds, like every other duration in the app — lib/database converts
+      // to the stored minutes once, at the write.
+      const record = buildNativePrayerRecord(
+        useAppStore.getState().settings.prayerSchedule,
+        scheduleId,
+        now
+      );
 
       try {
-        await createPrayerSession(currentUser.id, {
-          startedAt,
-          completedAt: now,
-          duration,
-          triggeredBy: scheduleId,
-          completed: true,
-          mode: 'silent',
-          tags: [],
-        });
-        await updateUserStatsAfterPrayer(currentUser.id, duration, now);
+        await createPrayerSession(currentUser.id, record);
+        await updateUserStatsAfterPrayer(currentUser.id, record.duration, now);
         console.log('✅ Android prayer session saved');
       } catch (error) {
         console.error('Error saving Android prayer session:', error);
@@ -264,7 +261,10 @@ export default function RootLayout() {
         onDismiss={hideLockScreen}
         onStartPrayer={() => {
           startSession();
-          router.push('/prayer-session');
+          // The one prayer session screen. It lives under (modals) because that
+          // is the route Home and the intercept screen already push, so both
+          // ways into a prayer land on the same screen.
+          router.push('/(modals)/active-prayer');
         }}
         scheduleName={currentScheduleName || undefined}
         duration={currentDuration}
