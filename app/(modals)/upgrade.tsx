@@ -1,10 +1,44 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+/**
+ * PREMIUM PAYWALL — HIDDEN. This route is inert on purpose.
+ *
+ * Sacred has no way to take money. There is no in-app purchase library in
+ * package.json, nothing ever sets User.isPremium, and this screen's
+ * "Start 7-Day Free Trial" and "Restore" controls only called router.back().
+ * A trial button that silently does nothing is worse than no button, and a
+ * purchase flow that cannot charge is grounds for App Store rejection — so
+ * the route redirects away and the design below is not rendered.
+ *
+ * ALL of the following must exist before this screen may ship:
+ *
+ *   1. A real in-app purchase stack — an IAP library (StoreKit directly, or a
+ *      service layer over it) wired up with products configured in App Store
+ *      Connect and the matching Android products. Not installed here; adding
+ *      the dependency is part of that work, not a prerequisite for reading
+ *      this file.
+ *   2. Offerings and prices fetched from the store at runtime. Apple requires
+ *      store-sourced localized prices: never hardcode a figure, because it is
+ *      wrong in every other currency, wrong after any price change, and wrong
+ *      for anyone on a regional storefront. The removed mockup hardcoded
+ *      annual and monthly prices; that is what must not come back.
+ *   3. Purchase and restore handlers that actually run a transaction, surface
+ *      store errors (cancelled, deferred, already-owned, network) to the user,
+ *      and handle the pending/interrupted purchase states. "Restore purchases"
+ *      is itself an App Store requirement for a subscription app.
+ *   4. Receipt-backed entitlement: the server verifies the receipt or uses a
+ *      verified entitlement callback, persists it against the account, and
+ *      THAT is what sets isPremium — not a local flag the client can flip.
+ *      Subscription renewals, lapses and refunds have to flow through it too.
+ *
+ * Until all four exist, leave the redirect in place. Re-enabling this screen
+ * also means re-adding its entry point in Settings and its <Stack.Screen> in
+ * app/(modals)/_layout.tsx, both removed for the same reason.
+ */
+import React from 'react';
+import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { Redirect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Button } from '@/components/ui/Button';
 import { colors } from '@/constants/colors';
 
 const BENEFITS: { icon: keyof typeof Ionicons.glyphMap; text: string }[] = [
@@ -15,10 +49,26 @@ const BENEFITS: { icon: keyof typeof Ionicons.glyphMap; text: string }[] = [
   { icon: 'heart-outline', text: 'Support our mission' },
 ];
 
+/**
+ * Anyone who reaches this route — a deep link, a stale push, a leftover
+ * navigation call — lands on Home instead of a paywall.
+ *
+ * A redirect rather than router.back(): there may be no history to go back to,
+ * and "nothing happens" is exactly the failure being fixed here.
+ */
 export default function UpgradeScreen() {
-  const router = useRouter();
-  const [selectedPlan, setSelectedPlan] = useState<'yearly' | 'monthly'>('yearly');
+  return <Redirect href="/(tabs)" />;
+}
 
+/**
+ * The paywall's visual design, kept so the work is not lost and not rendered
+ * by anything.
+ *
+ * It deliberately stops short of the pricing block: that part has to be built
+ * from the store's own offerings (see item 2 above), so there is nothing
+ * honest to lay out here yet. The plan-card styles below are kept for it.
+ */
+export function PremiumUpsellDraft() {
   return (
     <View style={styles.container}>
       <LinearGradient colors={colors.gradient.premium} style={styles.gradient}>
@@ -28,11 +78,6 @@ export default function UpgradeScreen() {
         </View>
 
         <SafeAreaView style={styles.safeArea}>
-          {/* Close button */}
-          <TouchableOpacity style={styles.closeButton} onPress={() => router.back()}>
-            <Ionicons name="close" size={20} color="rgba(255,255,255,0.6)" />
-          </TouchableOpacity>
-
           <ScrollView
             style={styles.scrollView}
             showsVerticalScrollIndicator={false}
@@ -41,10 +86,10 @@ export default function UpgradeScreen() {
             {/* Premium icon */}
             <View style={styles.iconContainer}>
               <LinearGradient
-                colors={['#F59E0B', '#D97706', '#B45309']}
+                colors={colors.gradients.amber}
                 style={styles.iconGradient}
               >
-                <Ionicons name="diamond-outline" size={36} color="#FFFFFF" />
+                <Ionicons name="diamond-outline" size={36} color={colors.text.primary} />
               </LinearGradient>
             </View>
 
@@ -62,68 +107,7 @@ export default function UpgradeScreen() {
                 </View>
               ))}
             </View>
-
-            {/* Pricing */}
-            <View style={styles.pricing}>
-              <TouchableOpacity
-                style={[styles.planCard, selectedPlan === 'yearly' && styles.planCardSelected]}
-                onPress={() => setSelectedPlan('yearly')}
-                activeOpacity={0.9}
-              >
-                {selectedPlan === 'yearly' ? (
-                  <LinearGradient
-                    colors={['#1E1035', '#2D1760']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={styles.planGradient}
-                  >
-                    <View style={styles.planContent}>
-                      <View>
-                        <Text style={styles.planTitle}>Yearly</Text>
-                        <Text style={styles.planPrice}>$39.99 / year</Text>
-                      </View>
-                      <View style={styles.saveBadge}>
-                        <Text style={styles.saveText}>Save 33%</Text>
-                      </View>
-                    </View>
-                  </LinearGradient>
-                ) : (
-                  <View style={styles.planContent}>
-                    <View>
-                      <Text style={styles.planTitle}>Yearly</Text>
-                      <Text style={[styles.planPrice, styles.planPriceInactive]}>$39.99 / year</Text>
-                    </View>
-                  </View>
-                )}
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.planCard, styles.planCardOutline, selectedPlan === 'monthly' && styles.planCardSelected]}
-                onPress={() => setSelectedPlan('monthly')}
-                activeOpacity={0.9}
-              >
-                <View style={styles.planContent}>
-                  <View>
-                    <Text style={styles.planTitle}>Monthly</Text>
-                    <Text style={[styles.planPrice, styles.planPriceInactive]}>$4.99 / month</Text>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            </View>
           </ScrollView>
-
-          {/* Bottom actions */}
-          <View style={styles.actions}>
-            <Button title="Start 7-Day Free Trial" onPress={() => router.back()} />
-            <View style={styles.bottomLinks}>
-              <TouchableOpacity>
-                <Text style={styles.linkText}>Restore</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => router.back()}>
-                <Text style={styles.linkText}>Continue Free</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
         </SafeAreaView>
       </LinearGradient>
     </View>
@@ -222,6 +206,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#FFFFFF',
   },
+
+  // Kept for the pricing block that has to be rebuilt from the store's own
+  // offerings. Unused until then — see the note at the top of this file.
   pricing: {
     gap: 12,
   },
