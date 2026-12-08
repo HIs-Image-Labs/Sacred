@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,13 +13,14 @@ import { QuickScheduleSheet } from '@/components/home/QuickScheduleSheet';
 import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
 import { usePrayerStore } from '@/store/usePrayerStore';
-import { blockedApps } from '@/constants/prayers';
+import { useRefreshUserData } from '@/hooks/useRefreshUserData';
 
 export default function HomeScreen() {
   const router = useRouter();
   const { stats, todaysPrayers, settings, dismissIntercept, updateSettings } = useAppStore();
   const { showLockScreen } = usePrayerStore();
   const [showQuickSchedule, setShowQuickSchedule] = useState(false);
+  useRefreshUserData();
 
   const todayCount = todaysPrayers.length;
   const scheduledPrayersGoal = settings.prayerSchedule.filter(p => p.enabled).length;
@@ -30,10 +31,6 @@ export default function HomeScreen() {
       minute: '2-digit',
       hour12: true,
     });
-  };
-
-  const getAppInfo = (appId: string | null) => {
-    return blockedApps.find((a) => a.id === appId);
   };
 
   const handlePrayNow = () => {
@@ -154,19 +151,14 @@ export default function HomeScreen() {
             </Card>
           ) : (
             todaysPrayers.map((prayer) => {
-              const app = getAppInfo(prayer.triggeredBy);
               return (
                 <View key={prayer.id} style={styles.prayerItem}>
                   <View style={styles.prayerIcon}>
-                    {app?.iconUri ? (
-                      <Image source={{ uri: app.iconUri }} style={styles.prayerIconImage} resizeMode="cover" />
-                    ) : (
-                      <Ionicons name="leaf-outline" size={20} color={colors.text.secondary} />
-                    )}
+                    <Ionicons name="leaf-outline" size={20} color={colors.text.secondary} />
                   </View>
                   <View style={styles.prayerInfo}>
                     <Text style={styles.prayerTime}>{formatTime(prayer.startedAt)}</Text>
-                    <Text style={styles.prayerApp}>{app?.name || 'Manual'}</Text>
+                    <Text style={styles.prayerApp}>{prayer.triggeredBy || 'Manual'}</Text>
                   </View>
                   <Text style={styles.prayerDuration}>
                     {Math.floor(prayer.duration / 60)} min
@@ -334,10 +326,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 14,
     overflow: 'hidden',
-  },
-  prayerIconImage: {
-    width: 40,
-    height: 40,
   },
   prayerInfo: {
     flex: 1,
