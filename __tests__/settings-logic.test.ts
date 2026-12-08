@@ -9,7 +9,6 @@ import {
   formatDailyGoal,
   formatDayCount,
   formatPrayerCount,
-  isPlaceholderUrl,
   appStoreListingUrl,
   appStoreReviewUrl,
   buildShareMessage,
@@ -18,6 +17,7 @@ import {
   persistableSettings,
   mergeLoadedSettings,
   withGraceDayLimits,
+  resolveRateAction,
 } from '@/lib/settings';
 import { UserSettings } from '@/types';
 
@@ -66,19 +66,7 @@ describe('labels', () => {
   });
 });
 
-describe('placeholder links', () => {
-  it('treats an unfilled constant as a placeholder', () => {
-    expect(isPlaceholderUrl('')).toBe(true);
-    expect(isPlaceholderUrl('   ')).toBe(true);
-    expect(isPlaceholderUrl(undefined)).toBe(true);
-    expect(isPlaceholderUrl('https://example.com/privacy')).toBe(true);
-    expect(isPlaceholderUrl('https://TODO/privacy')).toBe(true);
-  });
-
-  it('accepts a real published link', () => {
-    expect(isPlaceholderUrl('https://sacred.app/privacy')).toBe(false);
-  });
-
+describe('App Store links', () => {
   it('has no App Store link until the numeric app id is filled in', () => {
     expect(appStoreListingUrl('')).toBeNull();
     expect(appStoreReviewUrl('')).toBeNull();
@@ -89,6 +77,42 @@ describe('placeholder links', () => {
     expect(appStoreReviewUrl('123456789')).toBe(
       'https://apps.apple.com/app/id123456789?action=write-review'
     );
+  });
+});
+
+describe('what the Rate the App row does', () => {
+  /**
+   * The system prompt is the only thing Apple actually wants an app to use,
+   * and it does not need the numeric app id. An unfilled id must therefore
+   * never cost the user the prompt.
+   */
+  it('asks for the system review prompt even with no App Store id yet', () => {
+    expect(resolveRateAction({ promptAvailable: true, appStoreId: '' })).toEqual({
+      kind: 'prompt',
+    });
+  });
+
+  it('falls back to the review composer on the listing when the prompt cannot show', () => {
+    expect(resolveRateAction({ promptAvailable: false, appStoreId: '123456789' })).toEqual({
+      kind: 'listing',
+      url: 'https://apps.apple.com/app/id123456789?action=write-review',
+    });
+  });
+
+  /**
+   * No prompt and no listing leaves nothing to rate, so the row offers the one
+   * thing that still works rather than an apology.
+   */
+  it('offers to share Sacred when there is neither a prompt nor a listing', () => {
+    expect(resolveRateAction({ promptAvailable: false, appStoreId: '' })).toEqual({
+      kind: 'share',
+    });
+  });
+
+  it('ignores an app id that is not the numeric one Apple issues', () => {
+    expect(
+      resolveRateAction({ promptAvailable: false, appStoreId: 'com.eidos.sacred-mobile-app' })
+    ).toEqual({ kind: 'share' });
   });
 });
 

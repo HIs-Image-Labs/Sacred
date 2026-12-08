@@ -34,22 +34,6 @@ export function formatPrayerCount(prayers: number): string {
   return `${prayers} ${prayers === 1 ? 'prayer' : 'prayers'}`;
 }
 
-/**
- * Whether a link constant is still waiting for the owner to fill it in.
- *
- * The privacy policy, support page and App Store id are not published yet, so
- * the rows that open them must be able to tell "not configured" from "broken".
- * Matching the documentation placeholders (example.com, TODO) as well as an
- * empty string means a half-filled constant degrades to the same explanation
- * rather than opening a 404.
- */
-export function isPlaceholderUrl(url: string | undefined | null): boolean {
-  const trimmed = (url ?? '').trim();
-  if (trimmed === '') return true;
-
-  return /\bTODO\b|example\.com|REPLACE_ME/i.test(trimmed);
-}
-
 /** Apple requires the numeric app id; the bundle id cannot be used in its place. */
 export function appStoreListingUrl(appStoreId: string | undefined | null): string | null {
   const id = (appStoreId ?? '').trim();
@@ -62,6 +46,32 @@ export function appStoreListingUrl(appStoreId: string | undefined | null): strin
 export function appStoreReviewUrl(appStoreId: string | undefined | null): string | null {
   const listing = appStoreListingUrl(appStoreId);
   return listing ? `${listing}?action=write-review` : null;
+}
+
+/**
+ * What the Rate the App row should do, given what is actually possible.
+ *
+ * Three cases, decided here rather than inside the handler so the one that
+ * matters can be tested: Apple's system prompt needs no app id, so an id the
+ * owner has not filled in yet must not cost the user the prompt. The listing
+ * link is only a fallback for where the prompt cannot be shown at all (the
+ * Simulator, a build with no App Store presence), and with neither available
+ * the row offers to share Sacred, because a row that only apologises is the
+ * dead row this screen is meant to be rid of.
+ */
+export type RateAppAction =
+  | { kind: 'prompt' }
+  | { kind: 'listing'; url: string }
+  | { kind: 'share' };
+
+export function resolveRateAction(input: {
+  promptAvailable: boolean;
+  appStoreId: string | undefined | null;
+}): RateAppAction {
+  if (input.promptAvailable) return { kind: 'prompt' };
+
+  const url = appStoreReviewUrl(input.appStoreId);
+  return url ? { kind: 'listing', url } : { kind: 'share' };
 }
 
 export interface SharePayload {

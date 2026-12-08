@@ -115,40 +115,48 @@ describe('rows that promised navigation and did nothing', () => {
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dailyGoal: 8 }, 'u1'));
   });
 
-  it('tells the user Privacy is not published yet instead of doing nothing', () => {
+  it('opens the privacy policy inside the app instead of a link that does not exist', () => {
     render(<SettingsScreen />);
 
-    fireEvent.press(screen.getByLabelText('Privacy'));
+    fireEvent.press(screen.getByLabelText('Privacy Policy'));
 
-    expect(Alert.alert).toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith('/(modals)/privacy');
+    expect(Alert.alert).not.toHaveBeenCalled();
     expect(Linking.openURL).not.toHaveBeenCalled();
   });
 
-  it('tells the user Help & Support is not published yet instead of doing nothing', () => {
+  it('opens the in-app FAQ for Help & Support', () => {
     render(<SettingsScreen />);
 
     fireEvent.press(screen.getByLabelText('Help & Support'));
 
-    expect(Alert.alert).toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith('/(modals)/help');
+    expect(Alert.alert).not.toHaveBeenCalled();
     expect(Linking.openURL).not.toHaveBeenCalled();
   });
 
-  it('asks the system for a review when the App Store can show the prompt', async () => {
+  /**
+   * The numeric App Store id is still unfilled, and Apple's prompt does not
+   * need it: the row must offer the prompt regardless.
+   */
+  it('asks the system for a review even though the App Store id is unfilled', async () => {
     render(<SettingsScreen />);
 
     fireEvent.press(screen.getByLabelText('Rate the App'));
 
     await waitFor(() => expect(mockRequestReview).toHaveBeenCalled());
+    expect(Alert.alert).not.toHaveBeenCalled();
   });
 
-  it('explains there is nowhere to rate the app yet when the prompt is unavailable', async () => {
+  it('shares Sacred when neither the prompt nor an App Store listing is available', async () => {
     mockIsAvailableAsync.mockResolvedValue(false);
     render(<SettingsScreen />);
 
     fireEvent.press(screen.getByLabelText('Rate the App'));
 
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await waitFor(() => expect(Share.share).toHaveBeenCalled());
     expect(mockRequestReview).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
   });
 
   it('opens the system share sheet for Share Sacred', async () => {
@@ -160,12 +168,12 @@ describe('rows that promised navigation and did nothing', () => {
     expect((Share.share as jest.Mock).mock.calls[0][0].message).toContain('Sacred');
   });
 
-  it('shows what the app is and which version it is for About Sacred', async () => {
+  it('opens a real About screen rather than a sheet with nothing in it', () => {
     render(<SettingsScreen />);
 
     fireEvent.press(screen.getByLabelText('About Sacred'));
 
-    expect(await screen.findByText(/com\.eidos\.sacred-mobile-app/)).toBeTruthy();
+    expect(mockPush).toHaveBeenCalledWith('/(modals)/about');
   });
 });
 

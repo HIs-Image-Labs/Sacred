@@ -19,46 +19,39 @@ import { colors } from '@/constants/colors';
 import { useAppStore } from '@/store/useAppStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useAppSelection } from '@/hooks/useAppSelection';
-import { BottomSheet } from '@/components/ui/BottomSheet';
 import { OptionSheet } from '@/components/settings/OptionSheet';
 import {
   DAILY_GOAL_OPTIONS,
   MAX_CONSECUTIVE_GRACE_DAYS_OPTIONS,
   MAX_GRACE_DAYS_OPTIONS,
   appStoreListingUrl,
-  appStoreReviewUrl,
   buildShareMessage,
   formatDailyGoal,
   formatDayCount,
   formatPrayerCount,
   formatVersionLabel,
-  isPlaceholderUrl,
+  resolveRateAction,
 } from '@/lib/settings';
 
 /**
- * Links the owner still has to fill in.
+ * ============================================================================
+ * THE ONE CONSTANT STILL WAITING ON THE OWNER
+ * ============================================================================
  *
- * Nothing is published yet, so these deliberately hold a placeholder rather
- * than a guess at a future address: isPlaceholderUrl recognises the empty
- * string, so the rows that open them explain the page does not exist instead
- * of opening a 404 or, worse, doing nothing when tapped.
- */
-
-/** TODO(owner): the published privacy policy, e.g. https://sacred.app/privacy */
-const PRIVACY_POLICY_URL = '';
-
-/** TODO(owner): the support or contact page, e.g. https://sacred.app/support */
-const SUPPORT_URL = '';
-
-/**
  * TODO(owner): the numeric Apple app id for com.eidos.sacred-mobile-app, as it
  * appears in App Store Connect (digits only, e.g. "6478123456"). Apple's review
  * and listing links cannot be built from the bundle identifier.
+ *
+ * Leaving it empty costs only the App Store fallback link. Apple's own review
+ * prompt needs no app id, so Rate the App still works without it, and Share
+ * Sacred simply shares no link — see resolveRateAction and buildShareMessage.
+ *
+ * The privacy policy and the support page used to be constants here too. They
+ * are now screens inside the app (app/(modals)/privacy.tsx and help.tsx),
+ * because an unpublished URL is a dead row and a support address nobody reads
+ * is worse than none.
  */
 const APP_STORE_APP_ID = '';
-
-/** The bundle id, shown in About so a bug report can name the right build. */
-const BUNDLE_IDENTIFIER = 'com.eidos.sacred-mobile-app';
 
 interface SettingsRowProps {
   iconName: string;
@@ -154,7 +147,6 @@ export default function SettingsScreen() {
   const { signOut, user } = useAuthStore();
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [openPicker, setOpenPicker] = useState<OpenPicker>(null);
-  const [isAboutVisible, setIsAboutVisible] = useState(false);
 
   // Reflects the real iOS Screen Time selection, not a local list of app ids.
   const { label: appSelectionLabel, isBusy: isPickingApps, openPicker: openAppPicker } =
@@ -184,20 +176,15 @@ export default function SettingsScreen() {
   );
 
   /**
-   * Opens a page that may not exist yet.
+   * Opens the one external link left on this screen: an App Store URL built
+   * from APP_STORE_APP_ID.
    *
-   * A placeholder constant gets an explanation rather than a dead tap, and a
-   * URL the OS refuses gets an error — between them the row always answers.
+   * No placeholder check is needed any more — appStoreListingUrl only builds a
+   * URL from an all-digit id, so an unfilled or half-typed constant never
+   * reaches here. A URL the OS refuses still gets an error, so the row always
+   * answers.
    */
-  const openLink = async (url: string, title: string) => {
-    if (isPlaceholderUrl(url)) {
-      Alert.alert(
-        title,
-        `${title} is not published yet. It will open here as soon as the page is live.`
-      );
-      return;
-    }
-
+  const openExternalLink = async (url: string, title: string) => {
     try {
       await Linking.openURL(url);
     } catch {
@@ -205,39 +192,48 @@ export default function SettingsScreen() {
     }
   };
 
-  /**
-   * Asks for a review through the system prompt, which Apple rate-limits and
-   * may silently decline to show. The App Store listing is the fallback for
-   * everywhere the prompt is unavailable; with no numeric app id there is no
-   * listing either, so the row says that instead of pretending.
-   */
-  const handleRate = async () => {
-    try {
-      if (await StoreReview.isAvailableAsync()) {
-        await StoreReview.requestReview();
-        return;
-      }
-    } catch (error) {
-      console.error('Error requesting a store review:', error);
-    }
-
-    const reviewUrl = appStoreReviewUrl(APP_STORE_APP_ID);
-    if (!reviewUrl) {
-      Alert.alert(
-        'Rate the App',
-        'Sacred is not on the App Store yet. Thank you for wanting to — it will be possible at launch.'
-      );
-      return;
-    }
-
-    await openLink(reviewUrl, 'Rate the App');
-  };
-
   const handleShare = async () => {
     try {
       await Share.share(buildShareMessage(listingUrl));
     } catch (error) {
       console.error('Error sharing Sacred:', error);
+    }
+  };
+
+  /**
+   * Asks for a review the best way this build can.
+   *
+   * resolveRateAction decides; this only carries it out. Apple's prompt comes
+   * first because it is the only route Apple endorses, and it is rate-limited
+   * and may silently decline to appear — which is fine, since the alternative
+   * routes are worse, not better. isAvailableAsync is also what returns false
+   * on the Simulator, where neither the prompt nor a listing exists, and there
+   * the row shares Sacred rather than apologising for itself.
+   */
+  const handleRate = async () => {
+    let promptAvailable = false;
+    try {
+      promptAvailable = await StoreReview.isAvailableAsync();
+    } catch (error) {
+      console.error('Error checking for the store review prompt:', error);
+    }
+
+    const action = resolveRateAction({ promptAvailable, appStoreId: APP_STORE_APP_ID });
+
+    switch (action.kind) {
+      case 'prompt':
+        try {
+          await StoreReview.requestReview();
+        } catch (error) {
+          console.error('Error requesting a store review:', error);
+        }
+        return;
+      case 'listing':
+        await openExternalLink(action.url, 'Rate the App');
+        return;
+      case 'share':
+        await handleShare();
+        return;
     }
   };
 
@@ -366,14 +362,14 @@ export default function SettingsScreen() {
             )}
             <SettingsRow
               iconName="lock-closed-outline"
-              label="Privacy"
-              onPress={() => void openLink(PRIVACY_POLICY_URL, 'Privacy')}
+              label="Privacy Policy"
+              onPress={() => router.push('/(modals)/privacy')}
             />
             <View style={styles.separator} />
             <SettingsRow
               iconName="help-circle-outline"
               label="Help & Support"
-              onPress={() => void openLink(SUPPORT_URL, 'Help & Support')}
+              onPress={() => router.push('/(modals)/help')}
             />
             <View style={styles.separator} />
             <SettingsRow
@@ -391,7 +387,7 @@ export default function SettingsScreen() {
             <SettingsRow
               iconName="information-circle-outline"
               label="About Sacred"
-              onPress={() => setIsAboutVisible(true)}
+              onPress={() => router.push('/(modals)/about')}
             />
             <View style={styles.separator} />
             <SettingsRow
@@ -445,30 +441,6 @@ export default function SettingsScreen() {
         onClose={() => setOpenPicker(null)}
       />
 
-      <BottomSheet
-        isVisible={isAboutVisible}
-        onClose={() => setIsAboutVisible(false)}
-        snapPoint={0.42}
-      >
-        <Text style={styles.aboutTitle}>Sacred</Text>
-        <Text style={styles.aboutBody}>
-          Sacred pauses your most distracting apps at your scheduled prayer times, so the
-          day has room to pray in.
-        </Text>
-        <View style={styles.aboutFacts}>
-          {versionLabel && <Text style={styles.aboutFact}>{versionLabel}</Text>}
-          <Text style={styles.aboutFact}>{BUNDLE_IDENTIFIER}</Text>
-        </View>
-        <TouchableOpacity
-          style={styles.aboutDismiss}
-          onPress={() => setIsAboutVisible(false)}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel="Close About Sacred"
-        >
-          <Text style={styles.aboutDismissLabel}>Done</Text>
-        </TouchableOpacity>
-      </BottomSheet>
     </SafeAreaView>
   );
 }
@@ -574,43 +546,5 @@ const styles = StyleSheet.create({
     color: colors.text.tertiary,
     fontSize: 12,
     marginBottom: 16,
-  },
-  aboutTitle: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: colors.text.primary,
-    marginTop: 8,
-    marginBottom: 12,
-  },
-  aboutBody: {
-    fontSize: 15,
-    color: colors.text.secondary,
-    lineHeight: 22,
-  },
-  aboutFacts: {
-    marginTop: 20,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderSubtle,
-    gap: 4,
-  },
-  aboutFact: {
-    fontSize: 13,
-    color: colors.text.tertiary,
-  },
-  aboutDismiss: {
-    marginTop: 24,
-    minHeight: 52,
-    borderRadius: 16,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  aboutDismissLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.text.primary,
   },
 });
